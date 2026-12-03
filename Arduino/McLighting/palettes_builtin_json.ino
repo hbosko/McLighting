@@ -6,31 +6,36 @@ void server_builtin_palettes(){
   });
 }
 
+static void addPaletteColor(JsonArray colorsArray, uint32_t color) {
+  char hexBuffer[9];
+  sprintf(hexBuffer, "#%06lX", (unsigned long)(color & 0xFFFFFF));
+  colorsArray.add(hexBuffer);
+}
+
 void palettes_builtin_json(Print& output) {
-  JsonDocument doc;
-  
-  doc[F("type")] = "palettes";
-  JsonArray list = doc["list"].to<JsonArray>();
+  output.print(F("{\"type\":\"palettes\",\"src\":\"b\",\"list\":["));
+
+  bool first = true;
 
   for (uint8_t i = 0; i < BUILTIN_PALETTE_COUNT; i++) {
-    JsonObject paletteObj = list.add<JsonObject>();
-    paletteObj[F("id")] = i;
-    
-    char nameBuffer[32];
-    strcpy_P(nameBuffer, (char*)pgm_read_ptr(&(BuiltInPalettesNames[i])));
-    paletteObj[F("nm")] = nameBuffer;
-
-    JsonArray colorsArray = paletteObj["clr"].to<JsonArray>();
-    
-    for (uint8_t c = 0; c < 3; c++) {
-      char hexBuffer[9]; 
-      
-      uint32_t color = pgm_read_dword(&(BuiltInPalettes[i][c]));
-      
-      sprintf(hexBuffer, "#%06X", color); 
-      colorsArray.add(hexBuffer);
+    if (!first) {
+      output.print(',');
     }
-  }
+    first = false;
 
-  serializeJson(doc, output);
+    JsonDocument doc;
+    doc[F("id")] = i;
+
+    char nameBuffer[32];
+    nameBuffer[0] = '\0';
+    strncpy_P(nameBuffer, (const char*)pgm_read_ptr(&(BuiltInPalettesNames[i])), sizeof(nameBuffer) - 1);
+    doc[F("nm")] = nameBuffer;
+
+    JsonArray colorsArray = doc[F("clr")].to<JsonArray>();
+    for (uint8_t c = 0; c < 3; c++) {
+      addPaletteColor(colorsArray, pgm_read_dword(&(BuiltInPalettes[i][c])));
+    }
+    serializeJson(doc, output);
+  }
+  output.print(F("]}"));
 }

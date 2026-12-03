@@ -1,8 +1,9 @@
+#pragma once
 #ifdef ENABLE_MQTT
+  constexpr size_t MQTT_INFO_BUF_SIZE = 1024;
 
-bool reconnectMqtt = false;
-uint32_t lastReconnectMQTT = 0;
+  extern bool       reconnectMqtt;
+  extern uint32_t   lastReconnectMQTT;
+  extern const char sTopicFormat[];
 
-static const char sTopicFormat[] PROGMEM = "%s/%s/%s";
-
-#endif 
+#endif

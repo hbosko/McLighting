@@ -1268,10 +1268,9 @@ uint16_t WS2812FX::mode_palette_saw(void) {
 
   int32_t zigZagPozicija = netoNapredek + trenutniPremik;
 
-  while (zigZagPozicija < 0) {
-    zigZagPozicija += _seg_len;
-  }
-  uint16_t cometPosition = (uint16_t)(zigZagPozicija % _seg_len);
+  zigZagPozicija %= (int32_t)_seg_len;              // result in (-len, len)
+  if (zigZagPozicija < 0) zigZagPozicija += _seg_len; // -> [0, len), same as the old while-loop
+  uint16_t cometPosition = (uint16_t)zigZagPozicija;
 
   uint8_t trailLength = _seg_len / 7;
   if (trailLength < 4) trailLength = 4;
@@ -1377,10 +1376,9 @@ uint16_t WS2812FX::mode_palette_saw_multi(void) {
 
   int32_t zigZagPozicija = netoNapredek + trenutniPremik;
 
-  while (zigZagPozicija < 0) {
-    zigZagPozicija += _seg_len;
-  }
-  uint16_t cometPosition = (uint16_t)(zigZagPozicija % _seg_len);
+  zigZagPozicija %= (int32_t)_seg_len;              // result in (-len, len)
+  if (zigZagPozicija < 0) zigZagPozicija += _seg_len; // -> [0, len), same as the old while-loop
+  uint16_t cometPosition = (uint16_t)zigZagPozicija;
 
   uint8_t trailLength = 5;
   const uint8_t crnaMedprostor = 6;

@@ -18,6 +18,10 @@ void wsEvent(AsyncWebSocket * server, AsyncWebSocketClient * client, AwsEventTyp
     
     DEBUG_PRINTF("WS conected IP: %s\r\n", WS_client);
     notifyClients(notify_evt, WS_client);
+
+    char buf[MQTT_INFO_BUF_SIZE];
+    ESPinfo_json(buf, sizeof(buf));
+    notifyClients(mqtt_announce, buf);
   } 
   
   else if (type == WS_EVT_DISCONNECT) {

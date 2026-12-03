@@ -1,7 +1,23 @@
 //TODO: choose default if not wifi connect--- webpage or AP_mode?
-
+#if include_indexHTML == 1
+  #include "index_HTML.h"
+#endif
 #include "notFound_HTML.h"
 #include "brd_settings_HTML.h"
+
+// Adds the no-cache headers the pages need (3 lines instead of 9 per handler).
+static inline void no_cache(AsyncWebServerResponse* response) {
+  response->addHeader(F("Cache-Control"), F("no-cache, no-store, must-revalidate"));
+  response->addHeader(F("Pragma"), F("no-cache"));
+  response->addHeader(F("Expires"), F("-1"));
+}
+
+static inline void send_gz_page(AsyncWebServerRequest* request, const uint8_t* data, size_t len) {
+  AsyncWebServerResponse* response = request->beginResponse_P(200, F("text/html"), data, len);
+  response->addHeader(F("Content-Encoding"), F("gzip"));
+  no_cache(response);
+  request->send(response);
+}
 
 void custom_webserver_path(){
   #ifdef ENABLE_UDP
@@ -18,12 +34,9 @@ void custom_webserver_path(){
     //save strip settings
   server.on(serverURL_strip_state, HTTP_POST, handle_strip_state);
 
-  server.on(serverURL_edit_palettes, HTTP_GET, [](AsyncWebServerRequest * request) {
-    if (request->client() != nullptr) {
-      AsyncWebServerResponse *response = request->beginResponse_P(200, "text/html", palette_editor_html_gz, palette_editor_html_gz_len);
-      response->addHeader("Content-Encoding", "gzip");
-      request->send(response);
-    }
+  server.on(serverURL_edit_palettes, HTTP_GET, [](AsyncWebServerRequest* request) {
+    //remember_client(Settings_client, request);
+    send_gz_page(request, palette_editor_html_gz, palette_editor_html_gz_len);
   });
 
     server_builtin_palettes();
@@ -118,188 +131,134 @@ void custom_webserver_path(){
 
 }
 
-void init_WEB_server(){
+static void send_index_page(AsyncWebServerRequest* request) {
+  const bool has_html = LittleFS.exists(F("/index.html"));
+  const bool has_gz   = !has_html && LittleFS.exists(F("/index.html.gz"));
+
+  if (has_html) {
+    AsyncWebServerResponse* response = request->beginResponse(LittleFS, "/index.html", F("text/html"));
+    no_cache(response);
+    request->send(response);
+    return;
+  }
+  if (has_gz) {
+    AsyncWebServerResponse* response = request->beginResponse(LittleFS, "/index.html.gz", F("text/html"));
+    response->addHeader(F("Content-Encoding"), F("gzip"));
+    no_cache(response);
+    request->send(response);
+    return;
+  }
+
+  AsyncResponseStream* response = request->beginResponseStream(F("text/html"));
+  no_cache(response);
+  Send_AP_html(response); // WIFIMANAGER or
+  request->send(response);
+}
+
+void init_WEB_server() {
   HTTP_enabled = 1;
 
-  //init_global_login();
+  server.on(wifiPath, HTTP_ANY, [](AsyncWebServerRequest* request) { request->send(404); });
+  server.on(esp_settings_path, HTTP_ANY, [](AsyncWebServerRequest* request) { request->send(404); });
 
-  server.on(wifiPath, HTTP_ANY, [](AsyncWebServerRequest *request){
-    request->redirect("/login");
-  });
 
   #if include_indexHTML == 1
 
-    server.on("/", HTTP_ANY, [](AsyncWebServerRequest * request) {
-      if (request->client() != nullptr) {
-        snprintf(HTTP_client, sizeof(HTTP_client), "%s", request->client()->remoteIP().toString().c_str());
-      }
-
-      if (apActive) {
-        AsyncResponseStream *response = request->beginResponseStream("text/html");
-        response->addHeader("Cache-Control", "no-cache, no-store, must-revalidate");
-        response->addHeader("Pragma", "no-cache");
-        response->addHeader("Expires", "-1");
-        
-        SendHTMLStream(response);
-        request->send(response);
-      } else {
-        AsyncWebServerResponse *response = request->beginResponse_P(200, "text/html", index_html_gz, index_html_gz_len);
-        response->addHeader("Content-Encoding", "gzip");
-        response->addHeader("Cache-Control", "no-cache, no-store, must-revalidate");
-        response->addHeader("Pragma", "no-cache");
-        response->addHeader("Expires", "-1");
-        request->send(response);
-      }
-    });
-
-    server.on("/home", HTTP_GET, [](AsyncWebServerRequest * request) {
-      AsyncWebServerResponse *response = request->beginResponse_P(200, "text/html", index_html_gz, index_html_gz_len);
-      response->addHeader("Content-Encoding", "gzip");
-      request->send(response);
+    server.on("/", HTTP_GET, [](AsyncWebServerRequest* request) {
+      remember_client(HTTP_client, request);
+      send_gz_page(request, index_html_gz, index_html_gz_len); //MAIN index page
     });
 
   #else
-
-    server.on("/", HTTP_ANY, [](AsyncWebServerRequest *request) {
-      if (request->client() != nullptr) {
-        snprintf(HTTP_client, sizeof(HTTP_client), "%s", request->client()->remoteIP().toString().c_str());
-      }
+    server.on("/", HTTP_GET, [](AsyncWebServerRequest* request) {
+      remember_client(HTTP_client, request);
 
       if (apActive) {
-        AsyncResponseStream *response = request->beginResponseStream("text/html");
-        response->addHeader("Cache-Control", "no-cache, no-store, must-revalidate");
-        response->addHeader("Pragma", "no-cache");
-        response->addHeader("Expires", "-1");
-        
-        SendHTMLStream(response);
+        AsyncResponseStream* response = request->beginResponseStream(F("text/html"));
+        no_cache(response);
+        Send_AP_html(response);
         request->send(response);
-      } else {
-        AsyncWebServerResponse *response;
-        if (LittleFS.exists("/index.html")) {
-          response = request->beginResponse(LittleFS, "/index.html", "text/html");
-        }
-        else if (LittleFS.exists("/index.html.gz")) {
-          response = request->beginResponse(LittleFS, "/index.html.gz", "text/html");
-          response->addHeader("Content-Encoding", "gzip");
-        } else {
-          request->redirect("/login");
-          DEBUG_PRINTLN("NO index.html redirecting...");
-          return;
-        }
-        response->addHeader("Cache-Control", "no-cache, no-store, must-revalidate");
-        response->addHeader("Pragma", "no-cache");
-        response->addHeader("Expires", "-1");
-        request->send(response);
+        return;
       }
+      send_index_page(request);
     });
-
-    server.on("/home", HTTP_GET, [](AsyncWebServerRequest *request) {
-      if (LittleFS.exists("/index.html")) {
-        request->send(LittleFS, "/index.html", "text/html");
-      }
-      else if (LittleFS.exists("/index.html.gz")) {
-        AsyncWebServerResponse *response = request->beginResponse(LittleFS, "/index.html.gz", "text/html");
-        response->addHeader("Content-Encoding", "gzip");
-        request->send(response);
-      } else {
-        request->redirect("/login");
-      }
-    });
-
   #endif
 
-  server.on(serverURL_ESP_info, HTTP_GET, [](AsyncWebServerRequest * request) {
-    AsyncResponseStream *response = request->beginResponseStream("application/json");
-    response->addHeader("Cache-Control", "no-cache, no-store, must-revalidate");
-    response->addHeader("Pragma", "no-cache");
-    response->addHeader("Expires", "-1");
-    
-    ESPinfo(*response); 
+  server.on(serverURL_ESP_info, HTTP_GET, [](AsyncWebServerRequest* request) {
+    AsyncResponseStream* response = request->beginResponseStream(F("application/json"));
+    no_cache(response);
+    ESPinfo(*response);
     request->send(response);
   });
 
-
-    // board settings
-  server.on(serverURL_BRD_sett_json, HTTP_GET, [](AsyncWebServerRequest *request) {
-    AsyncResponseStream *response = request->beginResponseStream("application/json");
+  // board settings
+  server.on(serverURL_BRD_sett_json, HTTP_GET, [](AsyncWebServerRequest* request) {
+    AsyncResponseStream* response = request->beginResponseStream(F("application/json"));
     brd_json(*response);
     request->send(response);
   });
+
   server.on(serverURL_BRD_sett_save, HTTP_ANY, handle_esp_settings_save);
 
-  server.on(serverURL_BRD_sett_html, HTTP_GET, [](AsyncWebServerRequest * request) {
-      if (request->client() != nullptr) {
-        snprintf(Settings_client, sizeof(Settings_client), "%s", request->client()->remoteIP().toString().c_str());
-      }
-    AsyncWebServerResponse *response = request->beginResponse_P(200, "text/html", brd_settings_html_gz, brd_settings_html_gz_len);
-    response->addHeader("Content-Encoding", "gzip");
-    response->addHeader("Cache-Control", "no-cache, no-store, must-revalidate");
-    response->addHeader("Pragma", "no-cache");
-    response->addHeader("Expires", "-1");
-    request->send(response);
+  server.on(serverURL_BRD_sett_html, HTTP_GET, [](AsyncWebServerRequest* request) {
+    remember_client(Settings_client, request);
+    send_gz_page(request, brd_settings_html_gz, brd_settings_html_gz_len);
   });
 
-    // scanners
-  server.on(serverURL_scan_wifi, HTTP_GET, [](AsyncWebServerRequest *request) {
-    AsyncResponseStream *response = request->beginResponseStream("application/json");
+  // scanners
+  server.on(serverURL_scan_wifi, HTTP_GET, [](AsyncWebServerRequest* request) {
+    AsyncResponseStream* response = request->beginResponseStream(F("application/json"));
     scanWifi(*response);
     request->send(response);
   });
 
-  server.on(serverURL_scan_i2c, HTTP_GET, [](AsyncWebServerRequest *request) {
-    AsyncResponseStream *response = request->beginResponseStream("application/json");
-    scan_i2c(*response); 
+  server.on(serverURL_scan_i2c, HTTP_GET, [](AsyncWebServerRequest* request) {
+    AsyncResponseStream* response = request->beginResponseStream(F("application/json"));
+    scan_i2c(*response);
     request->send(response);
   });
 
-  /* // dont remove
-    server.on(serverURL_scan_OneWire, HTTP_GET, [](AsyncWebServerRequest *request) {
-      //request->send(200, "application/json", scan_1wire());
-      AsyncResponseStream *response = request->beginResponseStream("application/json");
-      scan_1wire(*response);
-      request->send(response);
-    });
-  */
-    custom_webserver_path();
+  custom_webserver_path();
 
-    //LEAVE this here!!
-    server.serveStatic("/", LittleFS, "/");
+  server.serveStatic("/", LittleFS, "/");
 
-  server.onNotFound([](AsyncWebServerRequest *request){
-      if (request->client() != nullptr) {
-        snprintf(NotFound_client, sizeof(NotFound_client), "%s", request->client()->remoteIP().toString().c_str());
-      }
+  server.onNotFound([](AsyncWebServerRequest* request) {
+    remember_client(NotFound_client, request);
 
-    AsyncWebServerResponse *response = request->beginResponse_P(404, "text/html", notFound_html_gz, notFound_html_gz_len);
-    response->addHeader("Content-Encoding", "gzip");
-    response->addHeader("Cache-Control", "no-cache, no-store, must-revalidate");
-    response->addHeader("Pragma", "no-cache");
-    response->addHeader("Expires", "-1");
+    if (apActive) {
+      AsyncWebServerResponse* r = request->beginResponse(302, F("text/plain"), F(""));
+      r->addHeader(F("Location"), localIPURL);
+      r->addHeader(F("Cache-Control"), F("no-cache, no-store, must-revalidate"));
+      r->addHeader(F("Connection"), F("close"));
+      request->send(r);
+      return;
+    }
+
+    AsyncWebServerResponse* response = request->beginResponse_P(404, F("text/html"), notFound_html_gz, notFound_html_gz_len);
+    response->addHeader(F("Content-Encoding"), F("gzip"));
+    no_cache(response);
     request->send(response);
-    DEBUG_PRINTF(" 404 od [%s] -> http://%s%s\n", NotFound_client, request->host().c_str(), request->url().c_str());
+
+    DEBUG_PRINTF_P("404 [%s] %s%s\n", NotFound_client, request->host().c_str(), request->url().c_str());
   });
 
-
-  // WEB_Start server
   server.begin();
-  DEBUG_PRINTLN("WEB server started!");
+  DEBUG_PRINTLN(F("WEB server started."));
 }
 
 
-void WIFIMANAGER_server_path(){
+void WIFIMANAGER_server_path() {
 
-  server.on(serverURL_edit_ap, HTTP_ANY, [](AsyncWebServerRequest *request) {
-    if (request->client() != nullptr) {
-      snprintf(wifi_edit_client, sizeof(wifi_edit_client), "%s", request->client()->remoteIP().toString().c_str());
-    }
+  initAP_path();
 
-    AsyncResponseStream *response = request->beginResponseStream("text/html");
-      response->addHeader("Cache-Control", "no-cache, no-store, must-revalidate");
-      response->addHeader("Pragma", "no-cache");
-      response->addHeader("Expires", "-1");
-        SendHTMLStream(response);
-      request->send(response);
-    DEBUG_PRINTLN("Served AP EDIT Page");
+  server.on(serverURL_edit_ap, HTTP_ANY, [](AsyncWebServerRequest* request) {
+    remember_client(wifi_edit_client, request);
+
+    AsyncResponseStream* response = request->beginResponseStream(F("text/html"));
+    no_cache(response);
+    Send_AP_html(response);
+    request->send(response);
+    DEBUG_PRINTLN(F("Served AP edit page"));
   });
 
   server.on(serverURL_ESP_cmd, HTTP_POST, handle_wm_cmd);

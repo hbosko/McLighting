@@ -76,7 +76,7 @@ void handle_strip_state(AsyncWebServerRequest * request) {
       save_strip_config_ticker.detach();
       save_strip_config_ticker.once(save_ticker_config_time, Trigger_Save_Config);
 
-      DEBUG_PRINTLN("Strip cfg posodobljen");
+      DEBUG_PRINTLN("Strip cfg saved");
   }
 
   request->send(200, "application/json", "{\"status\":\"success\"}");

@@ -1,8 +1,5 @@
-#if defined(ESP8266)
-  #include "core_esp8266_features.h"
-#elif defined(ESP32)
 
-#endif
+extern uint32_t lastUdpSendTime;
 
 void autoTick() {
   strip->setColor(autoParams[autoCount][0]);
@@ -181,17 +178,15 @@ void handleRangeDifferentColors(const char * mypayload) {
 
 
 void CheckPayload(const char* payload, size_t len) {
-
   if (len == 0 || payload == nullptr) return;
 
-  //UDP
-  if (WS2812FXStripSettings.udpMaster && payload[0] != '$' && payload[0] != '~' && strstr(payload, "reboot") == nullptr) {
-    
-    if (millis() - lastUdpSendTime > 10) { 
-      //sendUdpBroadcast(payload, len);
-      sendUdpUnicastToGroup(payload, len); // send data to with same "boardType"
-    }
-  }
+    #ifdef ENABLE_UDP
+      if (Udp_mode == UDP_MODE_BROADCAST && payload[0] != '$' && payload[0] != '~' && strstr(payload, "reboot") == nullptr) {
+        if (millis() - lastUdpSendTime > 10) { 
+          sendUdpUnicastToGroup(payload, len);
+        }
+      }
+    #endif
 
   if (payload[0] == '#') {
     isCustomPaletteActive = false;
@@ -392,11 +387,10 @@ void CheckPayload(const char* payload, size_t len) {
     }
   }
 
-  if (strstr(payload, "reboot") != nullptr) {
-      DEBUG_PRINTLN("REbooT WS!");
+  if (len >= 7 && strncmp(payload, "ESP-rbt", 7) == 0) {
+    DEBUG_PRINTLN("REbooT WS!");
     esp_reboot = true;
   }
-
 
 }
 

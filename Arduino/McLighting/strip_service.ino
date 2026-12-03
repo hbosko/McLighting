@@ -1,4 +1,6 @@
-// u messed up again.. palettes not loading corectly ! ;( fix somedays...
+// u messed up again.. palettes not loading corectly ! 
+// palettes not keeping when changing effects
+// fix somedays...
 
 void strip_service_loop(){
   switch (Mode) {

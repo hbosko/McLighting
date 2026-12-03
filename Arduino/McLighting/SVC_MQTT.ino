@@ -1,46 +1,41 @@
 #ifdef ENABLE_MQTT
 
-/*
-void MQTT_LOOP(){
-  if (WiFi.status() == WL_CONNECTED && MQTT_connected == 0) {
-    uint32_t currentMillisMQTT = millis();
-    if (currentMillisMQTT - lastReconnectMQTT > 10000UL) { // Poskusi vsakih 10 sekund
-      lastReconnectMQTT = currentMillisMQTT;
-      DEBUG_PRINTLN("=> MQTT_LOOP: Poskušam obnoviti asinhrono povezavo z MQTT brokerjem...");
-      connectToMqtt();
-    }
-  }
-}
-*/
+uint32_t lastReconnectMQTT = 0;
+bool     reconnectMqtt    = false;
+constexpr uint32_t MQTT_RETRY_MS = 10000;
 
-void publishMqtt(const char *topic, const char* msg, size_t len = 0) {
-  const char* prefix = MODULE_TYPE(conf_type);
+const char sTopicFormat[] PROGMEM = "%s/%s/%s";   // prefix / name / topic
 
-  if (MQTT_connected == 1) {
-    char pubuf[128];
-    snprintf_P(pubuf, sizeof(pubuf), sTopicFormat, prefix, device_name, topic);
-    size_t payloadLen = (len > 0) ? len : strlen(msg);
-      mqttClient.publish(pubuf, 0, false, msg, payloadLen);
-    DEBUG_PRINTF("Publish topic: %s | PAYLOAD: %s\r\n", pubuf, msg);
-  }
+bool mqtt_buildTopic(char* out, size_t out_len, const char* topic) {
+  if (out == nullptr || out_len == 0) return false;
+  const int n = snprintf_P(out, out_len, sTopicFormat, MODULE_TYPE(conf_type), device_name, topic ? topic : "");
+  return n > 0 && (size_t)n < out_len;
 }
 
-void subscribeMqtt(const char *topic) {
-  const char* prefix = MODULE_TYPE(conf_type);
+void publishMqtt(const char* topic, const char* msg, size_t len) {
+  if (MQTT_connected != 1 || msg == nullptr) return;
 
-  if (MQTT_connected == 1){
-    char subuf[128];
-    snprintf_P(subuf, sizeof(subuf), sTopicFormat, prefix, device_name, topic);
-      mqttClient.subscribe(subuf, 2);
-    DEBUG_PRINTF("subscribe Mqtt: %s\r\n", subuf);
+  char pubuf[128];
+  if (!mqtt_buildTopic(pubuf, sizeof(pubuf), topic)) {
+    DEBUG_PRINTLN(F("MQTT topic too long, dropped"));
+    return;
   }
+  const size_t payloadLen = (len > 0) ? len : strlen(msg);
+  mqttClient.publish(pubuf, 0, false, msg, payloadLen);
+  DEBUG_PRINTF_P("pub %s -> %s\n", pubuf, msg);
+}
+
+void subscribeMqtt(const char* topic) {
+  if (MQTT_connected != 1) return;
+
+  char subuf[128];
+  if (!mqtt_buildTopic(subuf, sizeof(subuf), topic)) return;
+  mqttClient.subscribe(subuf, 2);
+  DEBUG_PRINTF_P("sub %s\n", subuf);
 }
 
 
-void init_MQTT_async(){
-  #if defined(ESP32)
-    WiFi.onEvent(WiFiEvent);
-  #endif
+void init_MQTT_async() {
 
   mqttClient.onConnect(onMqttConnect);
   mqttClient.onDisconnect(onMqttDisconnect);
@@ -48,99 +43,87 @@ void init_MQTT_async(){
   mqttClient.onPublish(onMqttPublish);
   mqttClient.onSubscribe(onMqttSubscribe);
   mqttClient.onUnsubscribe(onMqttUnsubscribe);
+  mqttClient.setClientId(device_name);
   mqttClient.setCredentials(WMconfig.WMmqttUser, WMconfig.WMmqttPass);
   mqttClient.setServer(WMconfig.WMmqttServer, WMconfig.WMmqttPort);
 }
 
 void connectToMqtt() {
-  DEBUG_PRINTLN("=> Povezovanje na MQTT...");
+  if (MQTT_connected == 1) return;
+  DEBUG_PRINTLN(F("MQTT connecting..."));
   mqttClient.connect();
 }
 
-#if defined(ESP32)
-void WiFiEvent(WiFiEvent_t event) {
-  Serial.printf("[WiFi-event] event: %d\n", event);
-  switch(event) {
-    case ARDUINO_EVENT_WIFI_STA_GOT_IP:
-      DEBUG_PRINTLN("WiFi connected and IP obtained.");
-      connectToMqtt();
-        break;
-    case ARDUINO_EVENT_WIFI_STA_DISCONNECTED:
-      DEBUG_PRINTLN("WiFi lost connection");
-      MQTT_connected = 0;
-      //MQTT_client = "Disconnected";
-      //mqttReconnectTimer.detach(); 
-        break;
-      default:
-        break;
-    }
-}
-#endif
+void MQTT_LOOP() {
+  if (WiFi.status() != WL_CONNECTED) return;
+  if (MQTT_connected == 1) return;
 
-void onMqttConnect(bool sessionPresent) {
-  MQTT_connected = 1;
-  //MQTT_client = "Connected";
-  //mqttReconnectTimer.detach();
-
-  DEBUG_PRINT("mqqtIP address: ");
-  DEBUG_PRINTLN(WiFi.localIP());
-  DEBUG_PRINTLN("Connected to MQTT.");
-  
-  mqttClient.subscribe(mqtt_ping, 2);
-
-  #ifdef FIRMWARE_UPDATE
-    char subuf[128];
-    snprintf_P(subuf, sizeof(subuf), sTopicFormat, device_name, "firmware");
-    mqttClient.subscribe(subuf, 2);
-  #endif
-
-  notifyClients(mqtt_announce, ESPinfo().c_str());
-}
-
-void onMqttDisconnect(AsyncMqttClientDisconnectReason reason) {
-  DEBUG_PRINTF("Disconnected from MQTT. Reason: %d\n", (int)reason);
-  MQTT_connected = 0;
-  //MQTT_client = "Disconnected";
-
-  if (WiFi.status() == WL_CONNECTED) {
-    //mqttReconnectTimer.once(10, connectToMqtt);
+  const uint32_t now = millis();
+  if (now - lastReconnectMQTT >= MQTT_RETRY_MS) {
+    lastReconnectMQTT = now;
+    connectToMqtt();
   }
 }
 
+void onMqttConnect(bool sessionPresent) {
+  MQTT_connected = 1;
+  (void)sessionPresent;
+
+  DEBUG_PRINTLN(F("MQTT connected."));
+
+  subscribeMqtt(mqtt_ping);
+
+  #ifdef FIRMWARE_UPDATE
+    subscribeMqtt(mqtt_firmware);
+  #endif
+  subscribeMqtt(mqtt_reboot);
+
+  char buf[MQTT_INFO_BUF_SIZE];
+  ESPinfo_json(buf, sizeof(buf));
+  notifyClients(mqtt_announce, buf);
+}
+
+void onMqttDisconnect(AsyncMqttClientDisconnectReason reason) {
+  DEBUG_PRINTF_P("MQTT disconnected, reason %d\n", (int)reason);
+  MQTT_connected   = 0;
+  lastReconnectMQTT = millis();
+}
+
 void onMqttPublish(uint16_t packetId) {
-  DEBUG_PRINT("Publish acknowledged. PacketId: ");
-  DEBUG_PRINTLN(packetId);
+  (void)packetId;
 }
 
 void onMqttSubscribe(uint16_t packetId, uint8_t qos) {
-  DEBUG_PRINTF("Subscribe acknowledged. PacketId: %d, QoS: %d\r\n", packetId, qos);
+  DEBUG_PRINTF_P("sub ack %u qos %u\n", packetId, qos);
 }
 
 void onMqttUnsubscribe(uint16_t packetId) {
-  DEBUG_PRINTF("Unsubscribe acknowledged. PacketId: %d\r\n", packetId);
+  (void)packetId;
 }
 
 void onMqttMessage(const char* topic, char* payload, AsyncMqttClientMessageProperties properties, size_t len, size_t index, size_t total) {
+  (void)properties;
+  if (index != 0 || len != total) return;
 
-  DEBUG_PRINTF("--- MQTT Message ---\r\nTopic: %s\r\nMsg: %.*s\r\n--------\r\n", topic, (int)len, payload);
+  DEBUG_PRINTF_P("MQTT %s: %.*s\n", topic, (int)len, payload);
 
   #ifdef FIRMWARE_UPDATE
-    if (strstr(topic, "firmware") != NULL) {
-      DEBUG_PRINTLN("topic is: firmware ");
-      CheckPayload_fw(payload, len, topic);
+    if (strstr(topic, mqtt_firmware) != nullptr) {
+      CheckPayload_fw(payload, len);
+      return;
     }
   #endif
 
   if (len == 4 && strncmp(payload, "ping", 4) == 0) {
-    notifyClients(mqtt_announce, ESPinfo().c_str());
+    char buf[2048];
+    ESPinfo_json(buf, sizeof(buf));
+    notifyClients(mqtt_announce, buf);
+    return;
   }
 
-  if (strstr(topic, "reboot") != NULL) {
-    if (len == 3 && strncmp(payload, "rbt", 3) == 0) {
-      esp_reboot = true;
-    }
+  if (strstr(topic, mqtt_reboot) != nullptr && len == 3 && strncmp(payload, "rbt", 3) == 0) {
+    esp_reboot = true;
   }
 }
 
-
-#endif
+#endif 

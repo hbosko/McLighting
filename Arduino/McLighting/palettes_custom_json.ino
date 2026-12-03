@@ -22,7 +22,7 @@ void save_palette_custom_json() {
 
   File configFile = LittleFS.open(palette_custom_path, "w");
   if (configFile) {
-      DEBUG_PRINTLN("Shranjujem palete na Flash ...");
+      DEBUG_PRINTLN("Saving palettes ...");
     serializeJson(doc, configFile);
     configFile.close();
   }
@@ -40,7 +40,7 @@ void load_palette_custom_json() {
   configFile.close();
 
   if (error) {
-      DEBUG_PRINTLN("error read JSON palettes!");
+      DEBUG_PRINTLN("error read palettes JSON!");
     actual_custom_palette_count = 0;
     return;
   }
@@ -83,37 +83,62 @@ void init_palette_custom_json(){
   }
 }
 
-void handler_save_palettes(){
-  server.on(serverURL_save_palettes, HTTP_POST, [](AsyncWebServerRequest *request) {
-  }, NULL, [](AsyncWebServerRequest *request, uint8_t *data, size_t len, size_t index, size_t total) {
+void handler_save_palettes() {
+  server.on(serverURL_save_palettes, HTTP_POST, 
+    [](AsyncWebServerRequest *request) {
+      if (request->_tempObject == nullptr) {
+        request->send(400, "application/json", F("{\"status\":\"error\",\"message\":\"No data received\"}"));
+        return;
+      }
+      
+      JsonDocument doc;
+      String* body = (String*)(request->_tempObject);
+      DeserializationError error = deserializeJson(doc, *body);
+      
+      delete body;
+      request->_tempObject = nullptr;
+
+      if (error) {
+        request->send(400, "application/json", F("{\"status\":\"error\",\"message\":\"Wrong data format\"}"));
+        return;
+      }
+
+      if (doc["type"] != "palettes" || !doc["list"].is<JsonArray>()) {
+        DEBUG_PRINTLN("not good JSON structure!");
+        request->send(422, "application/json", F("{\"status\":\"error\",\"message\":\"Denied: Wrong palette structure!\"}"));
+        return;
+      }
+
+      File configFile = LittleFS.open(palette_custom_path, "w");
+      if (!configFile) {
+        request->send(500, "application/json", F("{\"status\":\"error\",\"message\":\"LittleFS err open file palette.json\"}"));
+        return;
+      }
+
+      doc.shrinkToFit();
+      serializeJson(doc, configFile);
+      configFile.close();
+
+      load_palette_custom_json(); 
+      DEBUG_PRINTLN("Palette.json read OK!");
+
+      request->send(200, "application/json", F("{\"status\":\"success\",\"message\":\"Palete success saved!\"}"));
+    },
     
-    JsonDocument doc;
+    [](AsyncWebServerRequest *request, const String& filename, size_t index, uint8_t *data, size_t len, bool final) {},
     
-    DeserializationError error = deserializeJson(doc, data, len);
+    [](AsyncWebServerRequest *request, uint8_t *data, size_t len, size_t index, size_t total) {
+      if (total > 4000) return; 
 
-    if (error) {
-      request->send(400, "application/json", "{\"status\":\"error\",\"message\":\"Wrong data format\"}");
-      return;
+      if (index == 0) {
+        request->_tempObject = new String();
+      }
+
+      if (request->_tempObject != nullptr) {
+        String* body = (String*)(request->_tempObject);
+        body->concat((char*)data, len);
+      }
     }
-
-    if (!doc.containsKey("type") || doc["type"] != "palettes" || !doc["list"].is<JsonArray>()) {
-      DEBUG_PRINTLN("Neveljavna JSON struktura!");
-      request->send(422, "application/json", "{\"status\":\"error\",\"message\":\"Denied: Wrong palette structure !\"}");
-      return;
-    }
-
-    File configFile = LittleFS.open(palette_custom_path, "w");
-    if (!configFile) {
-      request->send(500, "application/json", "{\"status\":\"error\",\"message\":\"LittleFS err open file palette.json\"}");
-      return;
-    }
-
-    serializeJson(doc, configFile);
-    configFile.close();
-
-    load_palette_custom_json(); 
-
-    DEBUG_PRINTLN("Palette.json read OK!");
-    request->send(200, "application/json", "{\"status\":\"success\",\"message\":\"Palette success saved!\"}");
-  });
+  );
 }
+

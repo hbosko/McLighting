@@ -67,7 +67,6 @@ void runFlareFrame() {
     sparkVel[i] += gravity;
     sparkCol[i] += -.8;
     sparkCol[i] = constrain(sparkCol[i], 0, 255);
-    // Opomba: če želite risati izstrelitvene iskre, odkomentirajte spodaj:
      CRGB sCol = HeatColor(sparkCol[i]);
      if(strip) strip->setPixelColor(int(sparkPos[i]), sCol.r, sCol.g, sCol.b);
   }

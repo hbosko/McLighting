@@ -1,13 +1,11 @@
 
-// default states, first boot
-
 #define LED_PIN 2
 #define NUMLEDS 100
 #define LED_KHZ_TYPE 1   // 1 = 800kHz (WS2812B), 2 = 400kHz (WS2811)
 
-int ws2812fx_mode = 40;
-int ws2812fx_speed = 156;
-int brightness = 196;
+int ws2812fx_mode   = 40;
+int ws2812fx_speed  = 156;
+int brightness      = 196;
 
 #define ENABLE_LEGACY_ANIMATIONS
 #define CUSTOM_WS2812FX_ANIMATIONS

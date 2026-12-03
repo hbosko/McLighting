@@ -54,6 +54,9 @@
 
 #include "WS2812FX.h"
 
+#define WS2812_LATCH_US 300
+static uint32_t s_lastShowUs = 0;
+
 void WS2812FX::init() {
   resetSegmentRuntimes();
   begin();

@@ -33,6 +33,6 @@ void palette_json(Print& output) {
   serializeJson(doc, output);
 
   #ifdef DEBUG
-  Serial.println(F("JSON seznam palet poslan na Web."));
+  Serial.println(F("JSON palettes."));
   #endif
 }

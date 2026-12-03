@@ -1,12 +1,11 @@
 
-void startSoftAccessPoint(const char *ssid, const char *password, const IPAddress &localIP, const IPAddress &gatewayIP) {
-  initAP_path();
+static void print_escaped(AsyncResponseStream* r, const char* s);
+
+void startSoftAccessPoint(const char* ap_ssid, const char* ap_pass, const IPAddress& ip, const IPAddress& gw) {
 
   #if defined(ESP8266)
     WiFi.persistent(false);
     WiFi.setSleepMode(WIFI_NONE_SLEEP);
-    wifi_station_disconnect();
-    wifi_station_set_reconnect_policy(false);
     WiFi.disconnect(true);
     delay(50);
     WiFi.mode(WIFI_AP_STA);
@@ -19,264 +18,249 @@ void startSoftAccessPoint(const char *ssid, const char *password, const IPAddres
 
   apActive = true;
   AP_count = 0;
-  DEBUG_PRINTLN(" -- initAP -- ");
+  DEBUG_PRINTLN(F(" -- initAP -- "));
 
-  WiFi.softAPConfig(localIP, gatewayIP, subnetMask);
-  WiFi.softAP(ssid, password, WIFI_CHANNEL, 0, MAX_CLIENTS);
+  WiFi.softAPConfig(ip, gw, subnetMask);
+  if (!WiFi.softAP(ap_ssid, ap_pass, WIFI_CHANNEL, 0, MAX_CLIENTS)) {
+    DEBUG_PRINTLN(F("softAP failed - retrying with default IP"));
+    WiFi.softAP(ap_ssid, ap_pass, WIFI_CHANNEL, 0, MAX_CLIENTS);
+  }
 
+  dnsServer.stop();
   dnsServer.setErrorReplyCode(DNSReplyCode::NoError);
   dnsServer.start(53, "*", WiFi.softAPIP());
+
+  DEBUG_PRINTF_P("AP '%s' up, portal http://%s\n", ap_ssid, localIPURL);
 }
 
+static void portal_ok(AsyncWebServerRequest* request, const char* text) {
+  AsyncWebServerResponse* r = request->beginResponse(200, F("text/plain"), text);
+  r->addHeader(F("Cache-Control"), F("no-cache, no-store, must-revalidate"));
+  r->addHeader(F("Connection"), F("close"));
+  request->send(r);
+}
+
+static void portal_redirect(AsyncWebServerRequest* request) {
+  if (!apActive) { request->send(404); return; }
+  request->redirect(localIPURL);
+}
 
 void initAP_path() {
+  server.on("/connecttest.txt", HTTP_ANY, [](AsyncWebServerRequest* request) {
+    portal_ok(request, "Microsoft Connect Test");
+  });
+  server.on("/ncsi.txt", HTTP_ANY, [](AsyncWebServerRequest* request) {
+    portal_ok(request, "Microsoft NCSI");
+  });
+  server.on("/dnsprobe", HTTP_ANY, [](AsyncWebServerRequest* request) { request->send(404); });
+  server.on("/wpad.dat",  HTTP_ANY, [](AsyncWebServerRequest* request) { request->send(404); });
+  server.on("/generate_204", HTTP_ANY, [](AsyncWebServerRequest* request) { portal_redirect(request); });
+  server.on("/gen_204",      HTTP_ANY, [](AsyncWebServerRequest* request) { portal_redirect(request); });
+  server.on("/redirect",     HTTP_ANY, [](AsyncWebServerRequest* request) { portal_redirect(request); });
+  server.on("/hotspot-detect.html", HTTP_ANY, [](AsyncWebServerRequest* request) { portal_redirect(request); });
+  server.on("/canonical.html",   HTTP_ANY, [](AsyncWebServerRequest* request) { portal_redirect(request); });
+  server.on("/success.txt",      HTTP_ANY, [](AsyncWebServerRequest* request) { request->send(404); });
+  server.on("/favicon.ico", HTTP_ANY, [](AsyncWebServerRequest* request) { request->send(404); });
 
-  server.on("/connecttest.txt", HTTP_ANY, [](AsyncWebServerRequest *request) {request->redirect("http://logout.net");});
-  server.on("/wpad.dat", HTTP_ANY, [](AsyncWebServerRequest *request) {request->send(404);});
-  server.on("/ncsi.txt", HTTP_ANY, [](AsyncWebServerRequest *request) {request->send(200, "text/plain", "Microsoft NCSI");});
-
-  server.on("/scan-async", HTTP_GET, [](AsyncWebServerRequest *request) {
-    WiFi.scanNetworks(true); 
+  server.on("/scan-async", HTTP_GET, [](AsyncWebServerRequest* request) {
+    WiFi.scanDelete();
+    WiFi.scanNetworks(true);
     request->send(200, "text/plain", F("OK"));
   });
 
-    server.on("/get-networks", HTTP_GET, [](AsyncWebServerRequest *request) {
-    int n = WiFi.scanComplete();
+  server.on("/get-networks", HTTP_GET, [](AsyncWebServerRequest* request) {
+    const int n = WiFi.scanComplete();
 
-    if (n == -1) {
-      request->send(200, "text/html", F("<div>⏳ Refresh.ing... <br><br><a href='#' class='scan-btn' onclick='osveziSeznam(); return false;'>SCAN WiF</a></div>"));
-    } else if (n == -2 || n == 0) {
-      request->send(200, "text/html", F("<div>❌ No WifI in range. <br><br><a href='#' class='scan-btn' onclick='sproziInOsvezi(); return false;'>reTRY</a></div>"));
-    } else {
-      
-      AsyncResponseStream *response = request->beginResponseStream("text/html");
+    if (n == WIFI_SCAN_RUNNING) {
+      request->send(200, "text/html", F("<div>Scanning...</div>"));
+      return;
+    }
+    if (n == WIFI_SCAN_FAILED) {
+      request->send(200, "text/html", F("<div>Scan failed - press SCAN again.</div>"));
+      return;
+    }
+    if (n <= 0) {
+      request->send(200, "text/html", F("<div>No WiFi in range.</div>"));
+      return;
+    }
 
-      int indices[n];
-      for (int i = 0; i < n; i++) indices[i] = i;
+    const int max_n = (n > (int)WIFI_SCAN_MAX) ? (int)WIFI_SCAN_MAX : n;
+    uint8_t indices[WIFI_SCAN_MAX];
+    for (int i = 0; i < max_n; i++) indices[i] = (uint8_t)i;
 
-      //  sortiranje
-      for (int i = 0; i < n; i++) {
-        for (int j = i + 1; j < n; j++) {
-          if (WiFi.RSSI(indices[j]) > WiFi.RSSI(indices[i])) {
-            std::swap(indices[i], indices[j]);
-          }
+    // sort by RSSI, strongest first
+    for (int i = 0; i < max_n; i++) {
+      for (int j = i + 1; j < max_n; j++) {
+        if (WiFi.RSSI(indices[j]) > WiFi.RSSI(indices[i])) {
+          uint8_t t = indices[i]; indices[i] = indices[j]; indices[j] = t;
         }
       }
-
-      // Filtriranje duplikatov
-      for (int i = 0; i < n; i++) {
-        if (indices[i] == -1) continue;
-        String cssid = WiFi.SSID(indices[i]);
-        for (int j = i + 1; j < n; j++) {
-          if (cssid == WiFi.SSID(indices[j])) {
-            indices[j] = -1;
-          }
-        }
-      }
-
-      char qualBuf[8];
-
-      for (int i = 0; i < n; i++) {
-        if (indices[i] == -1) continue;
-        if (WiFi.SSID(indices[i]).length() == 0) continue;
-
-        int32_t rssi = WiFi.RSSI(indices[i]);
-        int quality = (rssi <= -100) ? 0 : (rssi >= -50) ? 100 : 2 * (rssi + 100);
-        
-        snprintf(qualBuf, sizeof(qualBuf), "%d", quality);
-
-        response->print(F("<a href='#' class='link' onclick='c(this); return false;'>📶 <span>"));
-        response->print(WiFi.SSID(indices[i]));
-        response->print(F("</span> ("));
-        response->print(qualBuf);
-        response->print(F("%)</a>\n"));
-      }
-
-      request->send(response);
-      WiFi.scanDelete();
     }
+
+    AsyncResponseStream* response = request->beginResponseStream(F("text/html"));
+
+    char seen[WIFI_SCAN_MAX][33];
+    uint8_t seen_n = 0;
+
+    char line[112];
+    for (int i = 0; i < max_n; i++) {
+      const uint8_t idx = indices[i];
+      const int ql = getRSSIasQuality((int8_t)WiFi.RSSI(idx));
+
+      char ssid_p[33];
+      copy_cstr(ssid_p, sizeof(ssid_p), WiFi.SSID(idx).c_str());
+      if (ssid_p[0] == '\0') continue;
+
+      // duplicate SSID 
+      bool dup = false;
+      for (uint8_t k = 0; k < seen_n; k++) {
+        if (strcmp(seen[k], ssid_p) == 0) { dup = true; break; }
+      }
+      if (dup) continue;
+      if (seen_n < WIFI_SCAN_MAX) copy_cstr(seen[seen_n++], sizeof(seen[0]), ssid_p);
+
+      char safe[sizeof(ssid_p) * 6];
+      html_escape(ssid_p, safe, sizeof(safe));
+      snprintf(line, sizeof(line),
+               "<a href='#' class='link' onclick=\"c(this);return false\">&#128246; <span>%s</span> (%d%%)</a>",
+               safe, ql);
+      response->print(line);
+    }
+
+    request->send(response);
+    WiFi.scanDelete();
   });
 
-
-  server.on("/generate_204", HTTP_ANY, [](AsyncWebServerRequest *request) {request->redirect(localIPURL);});
-  server.on("/gen_204", HTTP_ANY, [](AsyncWebServerRequest *request) {request->redirect(localIPURL);});
-  server.on("/redirect", HTTP_ANY, [](AsyncWebServerRequest *request) {request->redirect(localIPURL);});
-  server.on("/hotspot-detect.html", HTTP_ANY, [](AsyncWebServerRequest *request) {request->redirect(localIPURL);});
-  server.on("/canonical.html", HTTP_ANY, [](AsyncWebServerRequest *request) {request->redirect(localIPURL);});
-  server.on("/success.txt", HTTP_ANY, [](AsyncWebServerRequest *request) {request->send(200, "text/plain", "success");});
-  server.on("/favicon.ico", HTTP_ANY, [](AsyncWebServerRequest *request) {request->send(404);});
-  server.on("/success.txt", HTTP_ANY, [](AsyncWebServerRequest *request) {request->send(200, "text/plain", F("success"));});
-  server.on("/library/test/success.html", HTTP_ANY, [](AsyncWebServerRequest *request) {request->send(200, "text/html", F("<HTML><HEAD><TITLE>Success</TITLE></HEAD><BODY>Success</BODY></HTML>"));});
- 
- 
-  /*
-    server.on("/", HTTP_ANY, [](AsyncWebServerRequest *request) {
-      AsyncWebServerResponse *response = request->beginResponse(200, "text/html", SendHTML());
-      response->addHeader("Cache-Control", "no-cache, no-store, must-revalidate");
-      response->addHeader("Pragma", "no-cache");
-      response->addHeader("Expires", "-1");
-      request->send(response);
-    });
-  */
-
-  server.onNotFound([](AsyncWebServerRequest *request) {
-    const String host = request->host();
-    
-    if (strstr(host.c_str(), "4.4.4.1") == nullptr) {
-      request->redirect(localIPURL);
-      
-      DEBUG_PRINT("Captive Portal preusmeril neznan host: ");
-      DEBUG_PRINTLN(host.c_str());
-    } else {
-      request->send(404);
-    }
+  server.on("/library/test/success.html", HTTP_ANY, [](AsyncWebServerRequest* request) {
+    portal_redirect(request);
   });
+
 }
-
 
 void connectToWifi() {
   WiFi.mode(WIFI_STA);
-
-  #if defined(ESP32)
-    // WiFi.setTxPower(WIFI_POWER_8_5dBm);
-  #endif
-
   WiFi.setAutoReconnect(false);
   WiFi.disconnect();
   delay(100);
 
-  DEBUG_PRINTLN("Connecting to Wi-Fi...");
+  DEBUG_PRINTLN(F("Connecting to Wi-Fi..."));
   WiFi.begin(WMconfig.WMssid, WMconfig.WMpass);
 
-  wifiMillis = millis();
+  wifiMillis      = millis();
   wifi_connecting = true;
-  WIFI_connected = 0;
+  WIFI_connected  = 0;
 }
 
 #if defined(ESP8266)
-  void onWifiConnect(const WiFiEventStationModeGotIP &event) {
+  void onWifiConnect(const WiFiEventStationModeGotIP& event) {
     (void)event;
-    AP_count = 0;
-    apActive = false;
+    AP_count       = 0;
+    apActive       = false;
     WIFI_connected = 1;
-    DEBUG_PRINTLN("Connected to Wi-Fi (ESP8266 Got IP).");
+    DEBUG_PRINTLN(F("Connected to Wi-Fi (Got IP)."));
   }
 
-  void onWifiDisconnect(const WiFiEventStationModeDisconnected &event) {
+  void onWifiDisconnect(const WiFiEventStationModeDisconnected& event) {
     (void)event;
     WIFI_connected = 0;
-    DEBUG_PRINTLN("Disconnected from Wi-Fi (ESP8266).");
-    DEBUG_PRINT("IP address: ");
-    DEBUG_PRINTLN(WiFi.localIP());
+    DEBUG_PRINTLN(F("Disconnected from Wi-Fi."));
   }
-
 #elif defined(ESP32)
   void WiFiGotIP(WiFiEvent_t event, WiFiEventInfo_t info) {
+    (void)event; (void)info;
     WIFI_connected = 1;
-    AP_count = 0;
-    apActive = false;
-    DEBUG_PRINTLN("WiFi connected (ESP32 Got IP)!");
-    DEBUG_PRINT("IP address: ");
-    DEBUG_PRINTLN(WiFi.localIP());
+    AP_count       = 0;
+    apActive       = false;
+    DEBUG_PRINTF_P("WiFi connected, IP: %s\n", WiFi.localIP().toString().c_str());
   }
 
   void WiFiStationDisconnected(WiFiEvent_t event, WiFiEventInfo_t info) {
+    (void)event;
     WIFI_connected = 0;
-    DEBUG_PRINT("Disconnected from WiFi. Reason: ");
-    DEBUG_PRINTLN(info.wifi_sta_disconnected.reason);
+    DEBUG_PRINTF_P("WiFi disconnected, reason: %d\n", (int)info.wifi_sta_disconnected.reason);
   }
 #endif
 
 
-// SETUP
 void init_CUSTOM_WIFI() {
-
   #if defined(ESP8266)
     WiFi.setSleepMode(WIFI_NONE_SLEEP);
   #elif defined(ESP32)
     WiFi.setSleep(false);
   #endif
 
-  DEBUG_PRINTLN(ARDUINO_BOARD);
+  DEBUG_PRINTLN(F(ARDUINO_BOARD));
 
   if (!LittleFS.exists(wifiPath)) {
-
-    DEBUG_PRINTLN("WiFi Config File NOT found!");
-    apActive = true;
+    DEBUG_PRINTLN(F("WiFi config not found - starting SoftAP"));
+    apActive  = true;
     firstBoot = true;
-
     startSoftAccessPoint(softAPname, softAP_PASS, localIP, gatewayIP);
-
-  } else {
-    DEBUG_PRINTLN("connecting to SSID: ");
-
-    dnsServer.stop();
-    WiFi.softAPdisconnect(true);
-    WiFi.disconnect(true);
-    delay(5);
-    WiFi.mode(WIFI_STA);
-
-    apActive = false;
-    firstBoot = false;
-
-    read_Wifi_from_FS();
-
-    #if defined(ESP8266)
-      WiFi.setAutoConnect(false);
-      WiFi.setAutoReconnect(true);
-      wifiConnectHandler = WiFi.onStationModeGotIP(onWifiConnect);
-      wifiDisconnectHandler = WiFi.onStationModeDisconnected(onWifiDisconnect);
-      WiFi.hostname(device_name);
-
-    #elif defined(ESP32)
-      //  WiFi.onEvent(WiFiStationConnected, WiFiEvent_t::ARDUINO_EVENT_WIFI_STA_CONNECTED);   // LEAVE COMMENTED!
-      WiFi.onEvent(WiFiGotIP, WiFiEvent_t::ARDUINO_EVENT_WIFI_STA_GOT_IP);
-      //  WiFi.onEvent(WiFiStationDisconnected, WiFiEvent_t::ARDUINO_EVENT_WIFI_STA_DISCONNECTED);   // LEAVE COMMENTED!
-      WiFi.setHostname(device_name);
-    #endif
-
-    #ifdef ENABLE_OTA
-      init_OTA(device_name);
-    #endif
-
-    #ifdef ENABLE_MDNS
-      init_MDNS(device_name);
-    #endif
-
-    connectToWifi();
+    return;
   }
+
+  dnsServer.stop();
+  WiFi.softAPdisconnect(true);
+  WiFi.disconnect(true);
+  delay(5);
+  WiFi.mode(WIFI_STA);
+
+  apActive  = false;
+  firstBoot = false;
+
+  if (!read_Wifi_from_FS()) {
+    DEBUG_PRINTLN(F("wifi.json unreadable - starting SoftAP"));
+    apActive  = true;
+    firstBoot = true;
+    startSoftAccessPoint(softAPname, softAP_PASS, localIP, gatewayIP);
+    return;
+  }
+
+  #if defined(ESP8266)
+    WiFi.setAutoConnect(false);
+    WiFi.setAutoReconnect(true);
+    WiFi.onStationModeGotIP(onWifiConnect);
+    WiFi.onStationModeDisconnected(onWifiDisconnect);
+    WiFi.hostname(device_name);
+  #elif defined(ESP32)
+    WiFi.onEvent(WiFiGotIP, ARDUINO_EVENT_WIFI_STA_GOT_IP);
+    WiFi.setHostname(device_name);
+  #endif
+
+  #ifdef ENABLE_OTA
+    init_OTA(device_name);
+  #endif
+  #ifdef ENABLE_MDNS
+    init_MDNS(device_name);
+  #endif
+
+  connectToWifi();
 }
 
-// LOOPP
 void loop_CUSTOM_WIFI() {
   dnsServer.processNextRequest();
 
   if (wifi_connecting) {
     if (WiFi.status() == WL_CONNECTED) {
       WiFi.setAutoReconnect(true);
-      AP_count = 0;
-      apActive = false;
+      AP_count        = 0;
+      apActive        = false;
       wifi_connecting = false;
-      WIFI_connected = 1;
-      
+      WIFI_connected  = 1;
+
       dnsServer.stop();
       WiFi.softAPdisconnect(true);
       WiFi.mode(WIFI_STA);
-      
-      DEBUG_PRINTLN("Wi-Fi successfully connected!");
+      DEBUG_PRINTLN(F("Wi-Fi connected."));
     }
-    else if (millis() - wifiMillis >= 15000) { 
-      DEBUG_PRINTLN("Timeout! Wifi conn failed.");
+    else if (millis() - wifiMillis >= WIFI_TIMEOUT) {
+      DEBUG_PRINTLN(F("Wi-Fi connect timeout."));
       AP_count++;
       wifi_connecting = false;
-      WIFI_connected = 0;
+      WIFI_connected  = 0;
 
-      DEBUG_PRINT("AP Count: ");
-      DEBUG_PRINTLN(AP_count);
-
-      if (AP_count >= 3) {
-        apActive = true;
-        DEBUG_PRINTLN("SoftAP warmup...");
+      if (AP_count >= WIFI_AP_AFTER_TRIES && !apActive) {
+        DEBUG_PRINTLN(F("SoftAP warmup..."));
         startSoftAccessPoint(softAPname, softAP_PASS, localIP, gatewayIP);
       }
     }
@@ -285,64 +269,55 @@ void loop_CUSTOM_WIFI() {
   if (millis() - WM_loop > interval_5s) {
     WM_loop = millis();
 
-    if (apActive == false && WiFi.status() != WL_CONNECTED && wifi_connecting == false) {
-      DEBUG_PRINTLN("Wifi lost, again conn...");
+    if (!apActive && WiFi.status() != WL_CONNECTED && !wifi_connecting) {
+      DEBUG_PRINTLN(F("WiFi lost, reconnecting..."));
       connectToWifi();
     }
-    else if (apActive == false && WiFi.status() == WL_CONNECTED) { 
-      WIFI_connected = 1; 
+    else if (!apActive && WiFi.status() == WL_CONNECTED) {
+      WIFI_connected = 1;
     }
 
-    if (apActive == true) {
+    if (apActive) {
       #if defined(ESP8266)
-        if (WiFi.status() == WL_DISCONNECTED) { wifi_station_disconnect(); }
+        if (WiFi.status() == WL_DISCONNECTED) wifi_station_disconnect();
       #endif
 
-        if (lastTryInAp == 0) { lastTryInAp = millis(); }
-        if (wifi_connecting == false && (millis() - lastTryInAp >= RECONNECT_INTERVAL)) {
-          lastTryInAp = millis();
-          DEBUG_PRINTLN("\n[WifI bg] Try to connect to AP/Router...");
-          WiFi.begin(WMconfig.WMssid, WMconfig.WMpass);
-          wifiMillis = millis();
-          wifi_connecting = true; 
-        }
-      
+      if (lastTryInAp == 0) lastTryInAp = millis();
+      if (!wifi_connecting && (millis() - lastTryInAp >= RECONNECT_INTERVAL)) {
+        lastTryInAp = millis();
+        DEBUG_PRINTLN(F("[AP] retrying router..."));
+        WiFi.begin(WMconfig.WMssid, WMconfig.WMpass);
+        wifiMillis      = millis();
+        wifi_connecting = true;
+      }
     }
 
-    #ifdef ENABLE_MQTT
-      if (!apActive && WiFi.status() == WL_CONNECTED && !MQTT_connected) {
-        connectToMqtt();
-      }
-    #endif
+
   }
 }
 
-void handle_wm_cmd(AsyncWebServerRequest *request) {
-  int params = request->params();
 
-  const char* odzivStatus = "NAPACNO GESLO";
+void handle_wm_cmd(AsyncWebServerRequest* request) {
+  const char* reply = "BAD PASSWORD";
 
+  const int params = request->params();
   for (int i = 0; i < params; i++) {
-    const AsyncWebParameter *p = request->getParam(i);
-    DEBUG_PRINTF("Param name: %s | value: %s\r\n", p->name().c_str(), p->value().c_str());
+    const AsyncWebParameter* p = request->getParam(i);
+    if (!is_value_param(p)) continue;
 
-    const char* pName = p->name().c_str();
-    const char* pValue = p->value().c_str();
-
-    if (strcmp(pName, "rbt") == 0) {
-      if (strcmp(pValue, "1") == 0) { 
+    if (strcmp(p->name().c_str(), "rbt") == 0) {
+      if (strcmp(p->value().c_str(), "1") == 0) {
         notifyClients(notify_evt, notify_OK);
-        odzivStatus = "OK - Rebooting...";
+        reply      = "OK - Rebooting...";
         esp_reboot = true;
       } else {
         notifyClients(notify_evt, notify_FAILED);
       }
     }
-
-    if (strcmp(pName, "wm") == 0) {
-      if (strcmp(pValue, "1") == 0) { 
+    else if (strcmp(p->name().c_str(), "wm") == 0) {
+      if (strcmp(p->value().c_str(), "1") == 0) {
         notifyClients(notify_evt, "Reboot and switch to AP mode");
-        odzivStatus = "OK - Switching to AP Mode... and RebooT";
+        reply      = "OK - Switching to AP mode...";
         deleteFile(wifiPath);
         esp_reboot = true;
       } else {
@@ -351,104 +326,138 @@ void handle_wm_cmd(AsyncWebServerRequest *request) {
     }
   }
 
-  AsyncWebServerResponse *response = request->beginResponse(200, "text/plain", odzivStatus);
-  response->addHeader("Access-Control-Allow-Origin", "*");
+  AsyncWebServerResponse* response = request->beginResponse(200, F("text/plain"), reply);
+  response->addHeader(F("Access-Control-Allow-Origin"), "*");
   request->send(response);
 }
 
 
-void handle_wifisave(AsyncWebServerRequest *request) {
-  int params = request->params();
-  bool wifiSpremenjen = false;
+void handle_wifisave(AsyncWebServerRequest* request) {
 
+  char new_host[sizeof(device_name)];
+  char new_ssid[sizeof(WMconfig.WMssid)];
+  char new_pass[sizeof(WMconfig.WMpass)];
+  copy_cstr(new_host, sizeof(new_host), device_name);
+  copy_cstr(new_ssid, sizeof(new_ssid), WMconfig.WMssid);
+  copy_cstr(new_pass, sizeof(new_pass), WMconfig.WMpass);
+
+  bool got_ssid = false, got_pass = false, changed = false;
+
+  const int params = request->params();
   for (int i = 0; i < params; i++) {
-    const AsyncWebParameter *p = request->getParam(i);
-    DEBUG_PRINTF("Param name: %s | value: %s\r\n", p->name().c_str(), p->value().c_str());
+    const AsyncWebParameter* p = request->getParam(i);
+    if (!is_value_param(p)) continue;
+    if (request->method() != HTTP_POST && !p->isPost()) continue;
 
-    if (p->isPost() || request->method() == HTTP_POST) {
-      const char* pName = p->name().c_str();
-      const char* pValue = p->value().c_str();
+    const char* name  = p->name().c_str();
+    const char* value = p->value().c_str();
 
-      if (strcmp(pName, hostNameParam) == 0) {
-        strncpy(device_name, pValue, sizeof(device_name) - 1);
-        device_name[sizeof(device_name) - 1] = '\0';
-        WMconfig.WMhostName = device_name;
-        wifiSpremenjen = true;
-      }
-
-      if (strcmp(pName, ssidParam) == 0) {
-        snprintf(WMconfig.WMssid, sizeof(WMconfig.WMssid), "%s", pValue);
-        wifiSpremenjen = true;
-      }
-
-      if (strcmp(pName, passParam) == 0) {
-        snprintf(WMconfig.WMpass, sizeof(WMconfig.WMpass), "%s", pValue);
-        wifiSpremenjen = true;
-      }
-
-      #ifdef ENABLE_MQTT
-        if (strcmp(pName, mqqtServerParam) == 0) {
-          snprintf(WMconfig.WMmqttServer, sizeof(WMconfig.WMmqttServer), "%s", pValue);
-        }
-        if (strcmp(pName, mqqtPortParam) == 0) {
-          WMconfig.WMmqttPort = p->value().toInt();
-        }
-        if (strcmp(pName, mqqtUserParam) == 0) {
-          snprintf(WMconfig.WMmqttUser, sizeof(WMconfig.WMmqttUser), "%s", pValue);
-        }
-        if (strcmp(pName, mqqtPasswdParam) == 0) {
-          snprintf(WMconfig.WMmqttPass, sizeof(WMconfig.WMmqttPass), "%s", pValue);
-        }
-        if (strcmp(pName, mqqtPrefixParam) == 0) {
-          snprintf(WMconfig.WMmqttPrefix, sizeof(WMconfig.WMmqttPrefix), "%s", pValue);
-        }
-        
-      #endif
+    if (strcmp(name, hostNameParam) == 0) {
+      copy_cstr(new_host, sizeof(new_host), value);
+      changed = true;
     }
+    else if (strcmp(name, ssidParam) == 0) {
+      copy_cstr(new_ssid, sizeof(new_ssid), value);
+      got_ssid = true; changed = true;
+    }
+    else if (strcmp(name, passParam) == 0) {
+      copy_cstr(new_pass, sizeof(new_pass), value);
+      got_pass = true; changed = true;
+    }
+    #ifdef ENABLE_MQTT
+    else if (strcmp(name, mqqtServerParam) == 0) {
+      copy_cstr(WMconfig.WMmqttServer, sizeof(WMconfig.WMmqttServer), value);
+      changed = true;
+    }
+    else if (strcmp(name, mqqtPortParam) == 0) {
+      const long port = atol(value);
+      if (port > 0 && port <= 65535) WMconfig.WMmqttPort = (uint16_t)port;
+      changed = true;
+    }
+    else if (strcmp(name, mqqtUserParam) == 0) {
+      copy_cstr(WMconfig.WMmqttUser, sizeof(WMconfig.WMmqttUser), value);
+      changed = true;
+    }
+    else if (strcmp(name, mqqtPasswdParam) == 0) {
+      copy_cstr(WMconfig.WMmqttPass, sizeof(WMconfig.WMmqttPass), value);
+      changed = true;
+    }
+    else if (strcmp(name, mqqtPrefixParam) == 0) {
+      copy_cstr(WMconfig.WMmqttPrefix, sizeof(WMconfig.WMmqttPrefix), value);
+      changed = true;
+    }
+    #endif
   }
 
-  if (wifiSpremenjen) {
-    write_Wifi_to_FS(wifiPath);
-    DEBUG_PRINTLN("WiFi Setting saved to FS.");
-
-    AsyncResponseStream *response = request->beginResponseStream("text/html");
-
-    response->print(F("<!DOCTYPE html><html lang='sl'><head><meta charset='UTF-8'>"));
-    response->print(F("<meta name='viewport' content='width=device-width, initial-scale=1.0'>"));
-    response->print(F("<style>"));
-    response->print(F("body{background-color:#1e222b; color:#fff; display:flex; justify-content:center; align-items:center; min-height:100vh; margin:0; padding:15px;}"));
-    response->print(F(".box{background-color:#2d323f; padding:30px; border-radius:12px; box-shadow:0 10px 25px rgba(0,0,0,0.3); text-align:center; max-width:400px; width:100%;}"));
-    response->print(F("h2{color:#4fd1c5; margin-bottom:15px; font-size:1.4rem;}"));
-    response->print(F("p{color:#a0aec0; font-size:0.95rem; line-height:1.5;}"));
-    response->print(F("</style></head><body>"));
-    response->print(F("<div class='box'>"));
-    response->print(F("<h2>Saved!</h2>"));
-    response->print(F("<p>Omežje: <br><strong>"));
-    
-    response->print(WMconfig.WMssid);
-    
-    response->print(F("</strong></p>"));
-    response->print(F("</div></body></html>"));
-
-    request->send(response);
-
-    WM_loop = millis();
-    apActive = true;
-    esp_reboot = true;
-
-  } else {
-    request->send(400, "text/plain", "Err: Wrong WifI data.");
+  if (!changed) {
+    request->send(400, F("text/plain"), F("Err: Wrong WiFi data."));
+    return;
   }
+  if (got_ssid && new_ssid[0] == '\0') {
+    request->send(400, F("text/plain"), F("Err: SSID is empty."));
+    return;
+  }
+
+  const bool ssid_changed = got_ssid && strcmp(new_ssid, WMconfig.WMssid) != 0;
+  const bool keep_old_pass = got_pass && new_pass[0] == '\0' && !ssid_changed && !firstBoot;
+
+  if (new_host[0] != '\0') {
+    copy_cstr(device_name, sizeof(device_name), new_host);
+    WMconfig.WMhostName = device_name;
+  }
+  if (got_ssid) copy_cstr(WMconfig.WMssid, sizeof(WMconfig.WMssid), new_ssid);
+  if (got_pass && !keep_old_pass) copy_cstr(WMconfig.WMpass, sizeof(WMconfig.WMpass), new_pass);
+
+  if (!write_Wifi_to_FS(wifiPath)) {
+    request->send(500, F("text/plain"), F("Err: could not write wifi.json."));
+    return;
+  }
+
+  AsyncResponseStream* response = request->beginResponseStream(F("text/html"));
+  response->print(F("<!DOCTYPE html><html><head><meta charset='utf-8'>"
+                    "<meta name='viewport' content='width=device-width,initial-scale=1'>"
+                    "<meta http-equiv='refresh' content='4;url=/'><style>"
+                    "body{font:16px system-ui,sans-serif;background:#1e222b;color:#eee;"
+                    "display:flex;align-items:center;justify-content:center;height:100vh;margin:0}"
+                    ".b{background:#2d323f;padding:24px;border-radius:10px;text-align:center}"
+                    "h2{color:#4fd1c5;margin:0 0 8px}p{color:#a0aec0;margin:0}</style></head><body>"
+                    "<div class='b'><h2>Saved</h2><p>SSID: <b>"));
+  print_escaped(response, WMconfig.WMssid);
+  response->print(F("</b></p><p>Rebooting...</p></div></body></html>"));
+  request->send(response);
+
+  esp_reboot = true;
 }
 
+static void print_escaped(AsyncResponseStream* r, const char* s) {
+  if (s == nullptr) return;
+  const char* run = s;
+  for (const char* p = s; ; p++) {
+    const char c = *p;
+    const char* rep = nullptr;
+    switch (c) {
+      case '&':  rep = "&amp;";  break;
+      case '<':  rep = "&lt;";   break;
+      case '>':  rep = "&gt;";   break;
+      case '"':  rep = "&quot;"; break;
+      case '\'': rep = "&#39;";  break;
+      default: break;
+    }
+    if (rep != nullptr || c == '\0') {
+      if (p > run) r->write((const uint8_t*)run, (size_t)(p - run));
+      if (c == '\0') return;
+      r->print(rep);
+      run = p + 1;
+    }
+  }
+}
 
 const char HTTP_SCRIPT[] PROGMEM =
   "<script>"
   "function c(l){var s=l.querySelector('span');document.getElementById('ssid_id').value=s.innerText||s.textContent;document.getElementById('pass_id').focus();}"
   "function togglePass(i){var x=document.getElementById(i);x.type=x.type==='password'?'text':'password';}"
-  "function sproziInOsvezi(){var d=document.getElementById('wifi-list-container');if(d)d.innerHTML='<div>⏳ Iskanje omrežij...</div>';fetch('/scan-async').then(()=>setTimeout(osveziSeznam,5000));}"
+  "function sproziInOsvezi(){var d=document.getElementById('wifi-list-container');if(d)d.innerHTML='<div>⏳ Iskanje omrezij...</div>';fetch('/scan-async').then(()=>setTimeout(osveziSeznam,5000));}"
   "function osveziSeznam(){var d=document.getElementById('wifi-list-container');fetch('/get-networks').then(r=>r.text()).then(h=>{if(d)d.innerHTML=h;});}"
-  //"window.onload=function(){if(document.getElementById('wifi-list-container')){sproziInOsvezi();}};"
   "</script>";
 
 const char HTTP_STYLE[] PROGMEM = 
@@ -475,18 +484,18 @@ const char HTTP_STYLE[] PROGMEM =
   ".link{background:#3f4453;color:#fff;margin:6px 0;padding:10px;display:block;border-radius:6px;text-decoration:none;font-size:0.9rem;}"
   "</style>";
 
-void SendHTMLStream(AsyncResponseStream *response) {
-   response->print(F("<!DOCTYPE html><html>\n<head>\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0, user-scalable=no\">\n<title>WiFi Manager</title>\n"));
+void Send_AP_html(AsyncResponseStream *response) {
+  response->print(F("<!DOCTYPE html><html>\n<head>\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0, user-scalable=no\">\n<title>WiFi Manager</title>\n"));
 
   response->print(FPSTR(HTTP_SCRIPT));
   response->print(FPSTR(HTTP_STYLE));
-  //response->print(FPSTR(HTTP_STYLE_HOME));
 
   response->print(F("<meta charset=\"UTF-8\">\n</head><body>\n"));
   response->print(F("<div class=\"container\">\n"));
 
+  // Info kartica
   response->print(F("<div class=\"info-card\"><h2>"));
-  response->print(clean_board_name);
+  print_escaped(response, clean_board_name);
   response->print(F(" | RSSI: "));
   response->print(getRSSIasQuality(WiFi.RSSI()));
   response->print(F(" %</h2></div>\n"));
@@ -495,22 +504,25 @@ void SendHTMLStream(AsyncResponseStream *response) {
   response->print(serverURL_wifi_save);
   response->print(F("\" method=\"POST\" autocomplete=\"off\">\n<h3>WiFi</h3>\n"));
 
+  // Host name
   response->print(F("<div class=\"form-row\"><label for=\"host_id\">Host name*</label><div class=\"input-container\"><input id=\"host_id\" required type=\"text\" name=\""));
   response->print(hostNameParam);
   response->print(F("\" value=\""));
-  response->print(device_name);
+  print_escaped(response, device_name);
   response->print(F("\" maxlength=\"20\" spellcheck=\"false\"></div></div>\n"));
 
+  // WiFi SSID
   response->print(F("<div class=\"form-row\"><label for=\"ssid_id\">WiFi SSID</label><div class=\"input-container\"><input id=\"ssid_id\" required type=\"text\" name=\""));
   response->print(ssidParam);
   response->print(F("\" value=\""));
-  response->print((strlen(WMconfig.WMssid) > 0) ? WMconfig.WMssid : hardCode_SSID);
+  print_escaped(response, (strlen(WMconfig.WMssid) > 0) ? WMconfig.WMssid : hardCode_SSID);
   response->print(F("\" maxlength=\"32\" spellcheck=\"false\"></div></div>\n"));
 
+  // WiFi Passwd
   response->print(F("<div class=\"form-row\"><label for=\"pass_id\">WiFi Passwd</label><div class=\"input-container\"><input id=\"pass_id\" type=\"password\" name=\""));
   response->print(passParam);
   response->print(F("\" value=\""));
-  response->print((strlen(WMconfig.WMpass) > 0) ? WMconfig.WMpass : hardCode_PASS);
+  print_escaped(response, (strlen(WMconfig.WMpass) > 0) ? WMconfig.WMpass : hardCode_PASS);
   response->print(F("\" maxlength=\"64\"><div class=\"show-pass\"><input type=\"checkbox\" id=\"show_w_p\" onclick=\"togglePass('pass_id')\"><label for=\"show_w_p\">View</label></div></div></div>\n"));
 
 #ifdef ENABLE_MQTT
@@ -520,7 +532,7 @@ void SendHTMLStream(AsyncResponseStream *response) {
   response->print(F("<div class=\"form-row\"><label class=\"mqform\" for=\"mqs_id\">MQTT Server</label><div class=\"input-container\"><input id=\"mqs_id\" type=\"text\" name=\""));
   response->print(mqqtServerParam);
   response->print(F("\" value=\""));
-  response->print(WMconfig.WMmqttServer);
+  print_escaped(response, WMconfig.WMmqttServer);
   response->print(F("\" maxlength=\"32\" spellcheck=\"false\"></div></div>\n"));
 
   // MQTT Port
@@ -534,26 +546,25 @@ void SendHTMLStream(AsyncResponseStream *response) {
   response->print(F("<div class=\"form-row\"><label class=\"mqform\" for=\"mqu_id\">MQTT User</label><div class=\"input-container\"><input id=\"mqu_id\" type=\"text\" name=\""));
   response->print(mqqtUserParam);
   response->print(F("\" value=\""));
-  response->print(WMconfig.WMmqttUser);
+  print_escaped(response, WMconfig.WMmqttUser);
   response->print(F("\" maxlength=\"32\" spellcheck=\"false\"></div></div>\n"));
 
   // MQTT Password
   response->print(F("<div class=\"form-row\"><label class=\"mqform\" for=\"mqpw_id\">MQTT Passwd</label><div class=\"input-container\"><input id=\"mqpw_id\" type=\"password\" name=\""));
   response->print(mqqtPasswdParam);
   response->print(F("\" value=\""));
-  response->print(WMconfig.WMmqttPass);
+  print_escaped(response, WMconfig.WMmqttPass);
   response->print(F("\" maxlength=\"64\"><div class=\"show-pass\"><input type=\"checkbox\" id=\"show_m_p\" onclick=\"togglePass('mqpw_id')\"><label for=\"show_m_p\">Show</label></div></div></div>\n"));
 
   // MQTT Prefix
-  response->print(F("<div class=\"form-row\"><label class=\"mqform\" for=\"mqu_pf\">MQTT prefix</label><div class=\"input-container\"><input id=\"mqu_id\" type=\"text\" name=\""));
+  response->print(F("<div class=\"form-row\"><label class=\"mqform\" for=\"mqu_pf\">MQTT prefix</label><div class=\"input-container\"><input id=\"mqu_id_pref\" type=\"text\" name=\""));
   response->print(mqqtPrefixParam);
   response->print(F("\" value=\""));
-  response->print(WMconfig.WMmqttPrefix);
+  print_escaped(response, WMconfig.WMmqttPrefix);
   response->print(F("\" maxlength=\"32\" spellcheck=\"false\"></div></div>\n"));
-
 #endif
 
-  // SAVE
+  // SAVE Gumb
   response->print(F("<div style=\"margin-top:20px;\"><input type=\"submit\" value=\"SAVE\" accesskey=\"s\"></div>\n"));
 
   if (apActive == false) { 
@@ -562,161 +573,95 @@ void SendHTMLStream(AsyncResponseStream *response) {
 
   response->print(F("</form>\n"));
 
-  if (apActive == true) {
+//  if (apActive == true) {
     response->print(F("<form class=\"scan-form\">\n<h3 style=\"color:#4aa3df;\">WiFi in range</h3>\n"));
-    response->print(F("<div id=\"wifi-list-container\"><div style=\"color:#a0aec0; font-size:0.9rem; text-align:center; padding:10px;\">Pritisnite REFRESH za iskanje omrežij.</div></div>\n"));
+    response->print(F("<div id=\"wifi-list-container\"><div style=\"color:#a0aec0; font-size:0.9rem; text-align:center; padding:10px;\">Pritisnite REFRESH za iskanje omrezij.</div></div>\n"));
     response->print(F("<a href=\"#\" class=\"scan-btn\" onclick=\"sproziInOsvezi(); return false;\">Refresh</a>\n"));
     response->print(F("</form>\n"));
-  }
+//  }
 
   response->print(F("</div></div>\n</body></html>\n"));
 }
 
 
-void write_Wifi_to_FS(const char *path) {
 
+bool write_Wifi_to_FS(const char* path) {
   File file = LittleFS.open(path, "w");
   if (!file) {
-    DEBUG_PRINTLN("Failed to open file for writing");
-    return;
+    DEBUG_PRINTLN(F("wifi.json: open for write failed"));
+    return false;
   }
-  if (file.print(parseWifi())) {
-    DEBUG_PRINTLN("File written");
-  } else {
-    DEBUG_PRINTLN("Write failed");
-  }
-  file.close();
-  DEBUG_PRINTLN("writeFile closed");
 
-  if (apActive == true) {
-    esp_reboot = true;
-  } else if (apActive == false) {
-    manual_reboot_req = true;
-    notifyClients(notify_evt, ESPinfo().c_str());
-  }
-  //readWifi_FS();
-}
-
-String parseWifi() {
-  JsonDocument jsonBuffer;
-  JsonObject root         = jsonBuffer.to<JsonObject>();
-
-  root[hostNameParam]     = WMconfig.WMhostName;
-  root[ssidParam]         = WMconfig.WMssid;
-  root[passParam]         = WMconfig.WMpass;
-
+  JsonDocument doc;
+  doc[hostNameParam] = WMconfig.WMhostName;
+  doc[ssidParam]     = WMconfig.WMssid;
+  doc[passParam]     = WMconfig.WMpass;
   #ifdef ENABLE_MQTT
-    root[mqqtServerParam] = WMconfig.WMmqttServer;
-    root[mqqtPortParam]   = WMconfig.WMmqttPort;
-    root[mqqtUserParam]   = WMconfig.WMmqttUser;
-    root[mqqtPasswdParam] = WMconfig.WMmqttPass;
-    root[mqqtPrefixParam] = WMconfig.WMmqttPrefix;
+    doc[mqqtServerParam] = WMconfig.WMmqttServer;
+    doc[mqqtPortParam]   = WMconfig.WMmqttPort;
+    doc[mqqtUserParam]   = WMconfig.WMmqttUser;
+    doc[mqqtPasswdParam] = WMconfig.WMmqttPass;
+    doc[mqqtPrefixParam] = WMconfig.WMmqttPrefix;
   #endif
 
-  String output = "";
-  output.reserve(512);
-  
-  serializeJson(jsonBuffer, output);
+  doc.shrinkToFit();
 
-  DEBUG_PRINTLN(output.c_str());
+  const size_t written = serializeJson(doc, file);
+  file.flush();
+  file.close();
+  DEBUG_PRINTF_P("wifi.json written: %u B\n", (unsigned)written);
 
-  return output;
+  if (written == 0) {
+    DEBUG_PRINTLN(F("wifi.json: nothing written"));
+    return false;
+  }
+
+  if (apActive) {
+    esp_reboot = true;
+  } else {
+    manual_reboot_req = true;
+    notifyClients(notify_evt, notify_SAVED);
+  }
+  return true;
 }
-
-
 
 bool read_Wifi_from_FS() {
-  if (LittleFS.exists(wifiPath)) {
-    DEBUG_PRINTLN("Reading WIFI config file... ");
-    File configFile = LittleFS.open(wifiPath, "r");
-
-    if (configFile) {
-      DEBUG_PRINTLN("WIFI File Opened!");
-      JsonDocument json;
-
-      DeserializationError error = deserializeJson(json, configFile);
-      configFile.close();
-
-      if (!error) {
-        DEBUG_PRINTLN("WIFI Parsed successfully!");
-
-        if (json[hostNameParam].is<const char *>()) {
-          strncpy(device_name, json[hostNameParam].as<const char *>(), sizeof(device_name) - 1);
-          device_name[sizeof(device_name) - 1] = '\0';
-        }
-
-        WMconfig.WMhostName     = device_name;
-
-        snprintf(WMconfig.WMssid, sizeof(WMconfig.WMssid), "%s", json[ssidParam].as<const char*>());
-        snprintf(WMconfig.WMpass, sizeof(WMconfig.WMpass), "%s", json[passParam].as<const char*>());
-
-        #ifdef ENABLE_MQTT
-          snprintf(WMconfig.WMmqttServer, sizeof(WMconfig.WMmqttServer), "%s", json[mqqtServerParam].as<const char*>());
-          WMconfig.WMmqttPort   = json[mqqtPortParam].as<uint16_t>(); // Številke lahko ostanejo z '='
-          snprintf(WMconfig.WMmqttUser, sizeof(WMconfig.WMmqttUser), "%s", json[mqqtUserParam].as<const char*>());
-          snprintf(WMconfig.WMmqttPass, sizeof(WMconfig.WMmqttPass), "%s", json[mqqtPasswdParam].as<const char*>());
-          snprintf(WMconfig.WMmqttPrefix, sizeof(WMconfig.WMmqttPrefix), "%s", json[mqqtPrefixParam].as<const char*>());
-        #endif
-
-
-        return true;
-      } else {
-        DEBUG_PRINTLN("Failed to load WManager json config, parsing error.");
-        apActive = true;
-      }
-    } else {
-      DEBUG_PRINTLN("Failed to open /wifi.json");
-    }
-  } else {
-    DEBUG_PRINTLN("Could not find wifi.json");
+  if (!LittleFS.exists(wifiPath)) {
+    DEBUG_PRINTLN(F("wifi.json missing"));
+    return false;
   }
-  return false;
+
+  File file = LittleFS.open(wifiPath, "r");
+  if (!file) {
+    DEBUG_PRINTLN(F("wifi.json open failed"));
+    return false;
+  }
+
+  JsonDocument doc;
+  const DeserializationError error = deserializeJson(doc, file);
+  file.close();
+
+  if (error) {
+    DEBUG_PRINTF_P("wifi.json parse error: %s\n", error.c_str());
+    return false;
+  }
+
+  copy_cstr(device_name, sizeof(device_name), doc[hostNameParam] | "");
+
+  if (device_name[0] == '\0') copy_cstr(device_name, sizeof(device_name), softAPname);
+
+  WMconfig.WMhostName = device_name;
+  copy_cstr(WMconfig.WMssid, sizeof(WMconfig.WMssid), doc[ssidParam] | hardCode_SSID);
+  copy_cstr(WMconfig.WMpass, sizeof(WMconfig.WMpass), doc[passParam] | hardCode_PASS);
+
+  #ifdef ENABLE_MQTT
+    copy_cstr(WMconfig.WMmqttServer, sizeof(WMconfig.WMmqttServer), doc[mqqtServerParam] | mqtt_server);
+    WMconfig.WMmqttPort = doc[mqqtPortParam] | (uint16_t)mqtt_port;
+    copy_cstr(WMconfig.WMmqttUser, sizeof(WMconfig.WMmqttUser), doc[mqqtUserParam] | mqtt_user);
+    copy_cstr(WMconfig.WMmqttPass, sizeof(WMconfig.WMmqttPass), doc[mqqtPasswdParam] | mqtt_password);
+    copy_cstr(WMconfig.WMmqttPrefix, sizeof(WMconfig.WMmqttPrefix), doc[mqqtPrefixParam] | mqtt_prefix);
+  #endif
+
+  DEBUG_PRINTF_P("wifi.json: SSID '%s'\n", WMconfig.WMssid);
+  return (WMconfig.WMssid[0] != '\0');
 }
-
-const char HTTP_ITEM[] PROGMEM = "<div><a href='#p' class='link' onclick='c(this)'><span>{n}</span><span style='float:right; color:#3cb371;'>{s}</span><div style='clear:both;'></div></a></div>";
-
-
-void scanWifi_SSID(AsyncResponseStream *response, int n) {
-  if (n <= 0) {
-    response->print(F("<div>No Wi-Fi in range.</div>"));
-    return;
-  }
-
-  int indices[n];
-  for (int i = 0; i < n; i++) indices[i] = i;
-
-  // Sortiranje po RSSI
-  for (int i = 0; i < n; i++) {
-    for (int j = i + 1; j < n; j++) {
-      if (WiFi.RSSI(indices[j]) > WiFi.RSSI(indices[i])) {
-        std::swap(indices[i], indices[j]);
-      }
-    }
-  }
-
-  // Filtriranje duplikatov
-  for (int i = 0; i < n; i++) {
-    if (indices[i] == -1) continue;
-    String cssid = WiFi.SSID(indices[i]);
-    for (int j = i + 1; j < n; j++) {
-      if (cssid == WiFi.SSID(indices[j])) {
-        indices[j] = -1;
-      }
-    }
-  }
-
-  for (int i = 0; i < n; i++) {
-    if (indices[i] == -1) continue;
-    if (WiFi.SSID(indices[i]).length() == 0) continue;
-
-    int32_t rssi = WiFi.RSSI(indices[i]);
-    int quality = (rssi <= -100) ? 0 : (rssi >= -50) ? 100 : 2 * (rssi + 100);
-
-    response->print(F("<a href='#' class='link' onclick='c(this); return false;'>📶 <span>"));
-    response->print(WiFi.SSID(indices[i]));
-    response->print(F("</span> ("));
-    response->print(quality);
-    response->print(F("%)</a>\n"));
-  }
-}
-

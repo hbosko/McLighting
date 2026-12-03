@@ -1,23 +1,28 @@
-const unsigned int udpPort = 2390;
+#pragma once
+#ifdef ENABLE_UDP
 
-bool isUdpMaster = false;
-bool isUdpReciever  = false;
+#include "UDP_indexHTML.h"
 
-unsigned long lastUdpSendTime = 0;
+constexpr uint16_t UDP_LOCAL_PORT     = 4210;
+constexpr uint16_t UDP_DEFAULT_PORT   = 4211;
+constexpr uint32_t UDP_BEACON_MS      = 60000;
+constexpr size_t   UDP_MAX_PACKET     = 1024;
 
-
-struct DiscoveredDevice {
-  unsigned long lastSeen;
-  char ip[16];
-  char type[64];
-  char mode[10];
+enum UdpMode : uint8_t {
+  UDP_MODE_OFF        = 0,
+  UDP_MODE_LISTEN     = 1, // Slave
+  UDP_MODE_BROADCAST  = 2  // Master
 };
 
-#define MAX_DISCOVERED_DEVICES 10
-DiscoveredDevice discoveredDevices[MAX_DISCOVERED_DEVICES];
+struct DiscoveredDevice {
+  char ip[16];
+  char type[64];
+  uint32_t lastSeen;
+};
 
-int discoveredDeviceCount = 0;
+#ifndef MAX_DISCOVERED_DEVICES
+  #define MAX_DISCOVERED_DEVICES 10
+#endif
 
-const char* Udp_mode_str = "standalone";
 
-
+#endif

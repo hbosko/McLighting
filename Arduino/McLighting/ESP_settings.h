@@ -1,221 +1,188 @@
+#pragma once
 
-const char* FIRMWARE_VERSION = "3.0.0";
+constexpr char FIRMWARE_VERSION[]   = "3.0.5";
+constexpr char sketch_file[]        = "McLightning.ino";
 
-const char* hardCode_SSID    = "SSID";
-const char* hardCode_PASS    = "No_secret";
+constexpr char hardCode_SSID[]      = "SSiD";
+constexpr char hardCode_PASS[]      = "Pass";
+constexpr char softAP_PASS[]        = "12345678";
+constexpr char login_username[]     = "admin";
+constexpr char login_password[]     = "admin";
 
-const char* softAP_PASS      = "12345678";
+constexpr char     mqtt_server[]    = "10.10.10.10";
+constexpr uint16_t mqtt_port        = 1883;
+constexpr char     mqtt_user[]      = "user";
+constexpr char     mqtt_password[]  = "free";
+constexpr char     mqtt_prefix[]    = "LEd";
 
-const char* mqtt_server      = "10.10.10.10";
-const int   mqtt_port        = 1883;
-const char* mqtt_user        = "user";
-const char* mqtt_password    = "yes_secret";
-const char* mqtt_prefix      = "";
+int8_t SDA_pin     = -1;
+int8_t SCL_pin     = -1;
+int8_t Dallass_pin = -1;
 
-const char* login_username   = "admin";
-const char* login_password   = "admin";
+constexpr uint8_t  www_port         = 80;
+constexpr char     ws_path[]        = "/ws";
+constexpr uint16_t ws_max_clients   = 4;
 
+char device_name[20]    = "";
+char softAPname[32]     = "";
+char chipID_buffer[20]  = {0};
 
-const char* sketch_file      = "McLightning_3.ino";
+constexpr uint8_t WIFI_SCAN_MAX = 20;
 
-const char* ws_path          = "/ws";
+constexpr char MDNS_SERVICE_NAME[] = "LEd";
+constexpr char MDNS_PROTOCOL[]  = "tcp";
+constexpr uint16_t MDNS_PORT    = 5600;
 
+inline void init_ChipID() {
 #if defined(ESP8266)
-  int8_t SDA_pin     = -1;
-  int8_t SCL_pin     = -1;
-  int8_t Dallass_pin = -1;
+  snprintf(chipID_buffer, sizeof(chipID_buffer), "%06x", (uint32_t)ESP.getChipId());
+  snprintf(softAPname, sizeof(softAPname), "ESP8266_%s", chipID_buffer);
 #elif defined(ESP32)
-  int8_t SDA_pin     = -1;
-  int8_t SCL_pin     = -1;
-  int8_t Dallass_pin = -1;
+  uint64_t mac = ESP.getEfuseMac();
+  snprintf(chipID_buffer, sizeof(chipID_buffer), "%04x%08lx",
+           (unsigned)(uint16_t)(mac >> 32), (unsigned long)(uint32_t)mac);  // %012llx is not portable to newlib-nano
+  snprintf(softAPname, sizeof(softAPname), "ESP32_%s", chipID_buffer);
 #endif
+}
+#define chipID_str chipID_buffer
 
+constexpr char mqtt_firmware[]        = "firmware";
+constexpr char mqtt_firmware_status[] = "firmware/status";
+constexpr char mqtt_announce[]        = "announce";
+constexpr char mqtt_ping[]            = "ping";
+constexpr char mqtt_ESPinfo[]         = "espinfo";
+constexpr char mqtt_temp[]            = "temp/periodic";
+constexpr char mqtt_temp_state[]      = "temp/state";
+constexpr char mqtt_ads[]             = "ads/periodic";
+constexpr char mqtt_ads_state[]       = "ads/state";
+constexpr char mqtt_shunt[]           = "shunt/periodic";
+constexpr char mqtt_shunt_state[]     = "shunt/state";
+constexpr char mqtt_event[]           = "event";
+constexpr char mqtt_module[]          = "module";
+constexpr char mqtt_system[]          = "system";
+constexpr char mqtt_pin[]             = "pin";
+constexpr char mqtt_state[]           = "state";
+constexpr char mqtt_subscribe[]       = "sub";
+constexpr char mqtt_cmd[]             = "cmd";
+constexpr char mqtt_reboot[]          = "reboot";
 
-  const uint8_t www_port = 80;
-  char device_name[20] = ""; 
+constexpr char esp_settings_path[]       = "/esp.json";
+constexpr char wifiPath[]                = "/wifi.json";
 
-  char softAPname[32] = ""; 
-  static char chipID_buffer[20] = {0};
+constexpr char serverURL_BRD_sett_html[] = "/brd";
+constexpr char serverURL_BRD_sett_json[] = "/brd/json";
+constexpr char serverURL_BRD_sett_save[] = "/brd/save";
 
+constexpr char serverURL_ESP_cmd[]       = "/esp/cmd";
+constexpr char serverURL_ESP_info[]      = "/esp/info";
+constexpr char serverURL_ESP_fw[]        = "/esp/fw";
 
-  #define MDNS_SERVICE_NAME device_name
-  #define MDNS_PROTOCOL "tcp"
-  #define MDNS_PORT 5600
+constexpr char serverURL_scan_wifi[]     = "/scan/wifi";
+constexpr char serverURL_scan_i2c[]      = "/scan/i2c";
+constexpr char serverURL_scan_OneWire[]  = "/scan/1w";
 
+constexpr char serverURL_edit_ap[]       = "/wifi/edit_ap";
+constexpr char serverURL_wifi_save[]     = "/wifi/save_ap";
 
-#if defined(ESP8266)
-  void init_ChipID() {
-    snprintf(chipID_buffer, sizeof(chipID_buffer), "%06x", (uint32_t)ESP.getChipId());
-    snprintf(softAPname, sizeof(softAPname), "ESP8266_%s", chipID_buffer);
-  }
-  const char* chipID = chipID_buffer;
-  
-  #define chipID_str chipID_buffer
+// UDP
+constexpr char serverURL_get_HTML[]      = "/udp";
+constexpr char serverURL_get_UDP[]       = "/udp/get";
+constexpr char serverURL_set_UDP[]       = "/udp/set";
+constexpr char serverURL_UDP_list[]      = "/udp/list";
+constexpr char serverURL_UDP_discover[]  = "/udp/discover";
 
-#elif defined(ESP32)
-  void init_ChipID() {
-    snprintf(chipID_buffer, sizeof(chipID_buffer), "%012llx", (uint64_t)ESP.getEfuseMac());
-    snprintf(softAPname, sizeof(softAPname), "ESP32_%s", chipID_buffer);
-  }
-  #define chipID_str chipID_buffer
+// Pixel path
+constexpr char serverURL_getModes[]      = "/px/modes";
+constexpr char serverURL_list_status[]   = "/px/status";
+constexpr char serverURL_strip_state[]   = "/px/conf";
 
-#endif
+constexpr char serverURL_get_builtin_palettes[] = "/pal/b";
+constexpr char serverURL_get_custom_palettes[]  = "/pal/c";
+constexpr char serverURL_save_palettes[]        = "/pal/save";
+constexpr char serverURL_edit_palettes[]        = "/pal/edit";
 
-static const char mqtt_firmware[]        = "firmware";
-static const char mqtt_firmware_status[] = "firmware/status";
+#define notify_evt        mqtt_event
+constexpr char notify_none[]         = "B";
+constexpr char notify_OK[]           = "OK";
+constexpr char notify_FAILED[]       = "FAILED";
+constexpr char notify_ERROR[]        = "ERROR";
+constexpr char notify_RECIEVED[]     = "RECIEVED";
+constexpr char notify_SAVED[]        = "SAVED!";
+constexpr char notify_LCD_on[]       = "lcdon";
+constexpr char notify_LCD_off[]      = "lcdoff";
+constexpr char notify_LCD_dim[]      = "lcddim";
+constexpr char notify_CONNECTED[]    = "CONNECTED";
+constexpr char notify_DISCONNECTED[] = "DISCONNECTED";
 
-static const char mqtt_announce[]        = "announce";
-static const char mqtt_ping[]            = "ping";
+constexpr char j_idx[]          = "idx";
+constexpr char j_name[]         = "nm";
+constexpr char j_temp[]         = "temp";
+constexpr char j_alarm[]        = "al";
+constexpr char j_hysteresis[]   = "hy";
+constexpr char j_toPin[]        = "tpin";
+constexpr char j_mode[]         = "mo";
+constexpr char j_blink_type[]   = "blt";
+constexpr char j_state[]        = "st";
+constexpr char j_pin[]          = "pin";
+constexpr char j_duration[]     = "dur";
+constexpr char j_value[]        = "val";
+constexpr char j_season[]       = "seas";
+constexpr char j_what[]         = "wh";
+constexpr char j_counter[]      = "cnt";
+constexpr char j_read_pin[]     = "pin_r";
+constexpr char j_isPause[]      = "isp";
+constexpr char j_blinkEnabled[] = "ble";
 
-static const char mqtt_ESPinfo[]         = "espinfo";
+constexpr char ENABLED[]        = "E";
+constexpr char DISABLE[]        = "D";
+constexpr char FAILED[]         = "Fail";
+constexpr char n_ERROR[]        = "ER";
+constexpr char n_OK[]           = "OK";
+constexpr char NOT_FOUND[]      = "NF";
 
-static const char mqtt_temp[]            = "temp/periodic";
-static const char mqtt_temp_state[]      = "temp/state"; 
-static const char mqtt_ads[]             = "ads/periodic";
-static const char mqtt_ads_state[]       = "ads/state";
-static const char mqtt_shunt[]           = "shunt/periodic";
-static const char mqtt_shunt_state[]     = "shunt/state";
+constexpr char ARRAY_INFO_module[]  = "module";
+constexpr char ARRAY_INFO_sensors[] = "info";
 
-static const char mqtt_event[]           = "event";
+constexpr char TEMP_C[]    = "C";
+constexpr char TEMP_F[]    = "F";
+constexpr char HUMIDITY[]  = "hum";
+constexpr char PRESSURE[]  = "pres";
 
-static const char mqtt_module[]          = "module";
-static const char mqtt_system[]          = "system";
-static const char mqtt_pin[]             = "pin";
-static const char mqtt_state[]           = "state";
+enum BlinkMode : uint8_t {
+  blink_OFF = 0, blink_ON, blink_STANDBY, blink_WARNING, blink_ERROR, blink_CRITICAL,
+  blink_OPEN, blink_CLOSE, blink_RUNNING, blink_AP_ACTIVE, blink_DISCONECTED, blink_MSG
+};
 
-static const char mqtt_subscribe[]       = "sub";
-static const char mqtt_cmd[]             = "cmd";
-static const char mqtt_reboot[]          = "reboot";
+bool OTA_fw_update         = false;
+bool OTA_fw_update_running = false;
+char FW_file_url[192]      = {0}; 
+bool fw_deleteFS           = false;
 
-//URL's
-const char* const esp_settings_path       = "/esp.json";
+constexpr unsigned long Seconds = 1000UL;
 
-const char* const serverURL_BRD_sett_html = "/brd";
-const char* const serverURL_BRD_sett_json = "/brd/json";
-const char* const serverURL_BRD_sett_save = "/brd/save";
+constexpr unsigned long interval_2s  = 2UL * Seconds;
+constexpr unsigned long interval_5s  = 5UL * Seconds;
+constexpr unsigned long interval_10s = 10UL * Seconds;
+constexpr unsigned long interval_30s = 30UL * Seconds;
+constexpr unsigned long interval_1m  = 60UL * Seconds;
+constexpr unsigned long interval_5m  = 300UL * Seconds;
+constexpr unsigned long interval_10m = 600UL * Seconds;
+constexpr unsigned long interval_30m = 1800UL * Seconds;
+constexpr unsigned long interval_1h  = 3600UL * Seconds;
+constexpr unsigned long interval_6h  = 21600UL * Seconds;
 
-const char* const serverURL_ESP_cmd       = "/esp/cmd";
-const char* const serverURL_ESP_CP        = "/esp/cp"; 
-const char* const serverURL_ESP_info      = "/esp/info";
-const char* const serverURL_ESP_fw        = "/esp/fw";
+constexpr unsigned long QTR_SECOND   = Seconds / 4;
+constexpr unsigned long HALF_SECOND  = Seconds / 2;
+constexpr unsigned long ONE_SECOND   = Seconds;
+constexpr unsigned long TWO_SECOND   = 2UL * Seconds;
+constexpr unsigned long THREE_SECOND = 3UL * Seconds;
+constexpr unsigned long FOUR_SECOND  = 4UL * Seconds;
+constexpr unsigned long FIVE_SECOND  = 5UL * Seconds;
+constexpr unsigned long TEN_SECOND   = 10UL * Seconds;
 
-const char* const serverURL_scan_wifi     = "/scan/wifi";
-const char* const serverURL_scan_i2c      = "/scan/i2c";
-const char* const serverURL_scan_OneWire  = "/scan/1w";
-
-// Wifimanager
-const char* const serverURL_edit_ap       = "/wifi/edit_ap";
-const char* const serverURL_wifi_save     = "/wifi/save_ap";
-
-//UDP
-const char* const serverURL_get_HTML      = "/udp";
-const char* const serverURL_get_UDP       = "/udp/get";
-const char* const serverURL_set_UDP       = "/udp/set";
-const char* const serverURL_UDP_list      = "/udp/list";
-const char* const serverURL_UDP_discover  = "/udp/discover";
-
-//Pixel Path
-const char* const serverURL_getModes      = "/px/modes";
-const char* const serverURL_list_status   = "/px/status";
-const char* const serverURL_strip_state   = "/px/conf";
-
-const char* const serverURL_get_builtin_palettes  = "/pal/b";
-const char* const serverURL_get_custom_palettes   = "/pal/c";
-const char* const serverURL_save_palettes         = "/pal/save";
-const char* const serverURL_edit_palettes         = "/pal/edit";
-
-  #define notify_evt mqtt_event
-  #define notify_none "B"
-
-  #define notify_OK "OK"
-  #define notify_FAILED "FAILED"
-  #define notify_ERROR "ERROR"
-  #define notify_RECIEVED "RECIEVED"
-  #define notify_SAVED "SAVED!"
-  #define notify_LCD_on "lcdon"
-  #define notify_LCD_off "lcdoff"
-  #define notify_LCD_dim "lcddim"
-  #define notify_CONNECTED "CONNECTED"
-  #define notify_DISCONNECTED "DISCONNECTED"
-
-  #define j_idx "idx"
-  #define j_name "nm"
-  #define j_temp "temp"
-  #define j_alarm "al"
-  #define j_hysteresis "hy"
-  #define j_toPin "tpin"
-  #define j_mode "mo"
-  #define j_blink_type "blt"
-  #define j_state "st"
-  #define j_pin "pin"
-  #define j_duration "dur"
-  #define j_value "val"
-  #define j_season "seas"
-  #define j_what "wh"
-  #define j_counter "cnt"
-  #define j_read_pin "pin_r"
-  #define j_isPause "isp"
-  #define j_blinkEnabled "ble"
-
-  #define ENABLED "E"
-  #define DISABLE "D"
-  #define FAILED "Fail"
-  #define n_ERROR "ER"
-  #define n_OK "OK"
-  #define NOT_FOUND "NF"
-
-  #define ARRAY_INFO_module "module"
-  #define ARRAY_INFO_sensors "info"
-
-  #define TEMP_C "C"
-  #define TEMP_F "F"
-  #define HUMIDITY "hum"
-  #define PRESSURE "pres"
-
-  #define blink_OFF 0
-  #define blink_ON 1
-  #define blink_STANDBY 2
-  #define blink_WARNING 3
-  #define blink_ERROR 4
-  #define blink_CRITICAL 5
-  #define blink_OPEN 6
-  #define blink_CLOSE 7
-  #define blink_RUNNING 8
-  #define blink_AP_ACTIVE 9
-  #define blink_DISCONECTED 10
-  #define blink_MSG 11
-
-
-  //remote ota
-  bool OTA_fw_update = false;
-  bool OTA_fw_update_running = false;
-  static char FW_file_url[256];
-  bool fw_deleteFS = false;
-
- //Intervals
-unsigned long loop_time_2 = 0, loop_time_5 = 0, loop_time_10 = 0, loop_time_30 = 0, loop_time_60 = 0, loop_time_5m = 0, loop_time_10m = 0, loop_time_1h = 0, loop_time_12h = 0;
-
-unsigned long Seconds = 1000UL;
-
-const unsigned long interval_2s   = 2 * Seconds; 
-const unsigned long interval_5s   = 5 * Seconds;
-const unsigned long interval_10s  = 10 * Seconds;
-const unsigned long interval_30s  = 30 * Seconds;
-
-const unsigned long interval_1m   = 1 * 60 * Seconds;
-const unsigned long interval_5m   = 5 * 60 * Seconds;
-const unsigned long interval_10m  = 10 * 60 * Seconds;
-const unsigned long interval_30m  = 30 * 60 * Seconds;
-
-const unsigned long interval_1h   = 3600UL * Seconds;
-const unsigned long interval_6h   = 21600UL * Seconds;
-
-
-const unsigned long QTR_SECOND   = Seconds / 4;
-const unsigned long HALF_SECOND  = Seconds / 2;
-const unsigned long ONE_SECOND   = 1 * Seconds;
-const unsigned long TWO_SECOND   = 2 * Seconds;
-const unsigned long THREE_SECOND = 3 * Seconds;
-const unsigned long FOUR_SECOND  = 4 * Seconds;
-const unsigned long FIVE_SECOND  = 5 * Seconds;
-const unsigned long TEN_SECOND   = 10 * Seconds;
+uint32_t loop_time_2s   = 0;
+uint32_t loop_time_5s   = 0;
+uint32_t loop_time_10s  = 0;
+uint32_t loop_time_30s  = 0;
+uint32_t loop_time_5m   = 0;
+uint32_t loop_time_1h   = 0;

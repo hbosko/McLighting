@@ -19,7 +19,6 @@ int ledStates[NUMLEDS];
 
 
 void hsb2rgbAN1(uint16_t index, uint8_t sat, uint8_t bright, uint8_t myled) {
-    // Source: https://adafruit.com
     uint8_t temp[5], n = (index >> 8) % 3;
     
     temp[0] = temp[3] = (uint8_t)(((sat ^ 255) * bright) / 255);

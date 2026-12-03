@@ -1,179 +1,113 @@
 #ifdef ENABLE_BLINK
 
-void init_ESP_PIN(){
+void init_ESP_PIN() {
   for (uint8_t i = 0; i < ESP_pin_size; i++) {
     pinMode(ESP_pin[i], OUTPUT);
     digitalWrite(ESP_pin[i], LOW);
   }
 }
 
-void ESP_pin_static(const uint8_t pin, uint8_t st) {
+static inline void ESP_pin_static(uint8_t pin, uint8_t st) {
   if (pin >= ESP_pin_size) return;
-  digitalWrite(ESP_pin[pin], !st);
+  digitalWrite(ESP_pin[pin], st ? HIGH : LOW);
 }
 
-
-void wifiConnectingLedStatus () {
-  if (apActive == true) {
+void wifiConnectingLedStatus() {
+  if (apActive) {
     esp_blink_mode(ESP_led, blink_AP_ACTIVE);
     return;
   }
-  if (esp_LED_mode[ESP_led] == blink_MSG) {
-    return; 
-  }
+  if (esp_LED_mode[ESP_led] == blink_MSG) return;
 
-       if (WiFi.status() == WL_NO_SHIELD) { }
-  else if (WiFi.status() == WL_IDLE_STATUS) { }
-  else if (WiFi.status() == WL_NO_SSID_AVAIL) { }
-  else if (WiFi.status() == WL_SCAN_COMPLETED) { }
-  else if (WiFi.status() == WL_CONNECT_FAILED) { }
-  else if (WiFi.status() == WL_CONNECTION_LOST) { }
-  else if (WiFi.status() == WL_CONNECTED) {
-    esp_blink_mode(ESP_led, blink_STANDBY);
-  }
-  else if (WiFi.status() == WL_DISCONNECTED) {
-    esp_blink_mode(ESP_led, blink_DISCONECTED);
+  switch (WiFi.status()) {
+    case WL_CONNECTED:    esp_blink_mode(ESP_led, blink_STANDBY);    break;
+    case WL_DISCONNECTED: esp_blink_mode(ESP_led, blink_DISCONECTED); break;
+    default: break;
   }
 }
 
-
-void esp_blink_mode(const uint8_t pin, uint8_t mode) {
+void esp_blink_mode(uint8_t pin, uint8_t mode) {
   if (pin >= ESP_pin_size) return;
-  
   if (esp_LED_mode[pin] == mode) return;
 
-  esp_LED_mode[pin] = mode;
+  esp_LED_mode[pin]     = mode;
   esp_LED_counting[pin] = 0;
-  esp_LED_isPause[pin] = (mode == 99);
+  esp_LED_isPause[pin]  = false;
 
-  if (mode == blink_OFF) {
-    ESP_pin_static(pin, LOW);
-  }
-  else if (mode == blink_ON) {
-    ESP_pin_static(pin, HIGH);
-  }
+  if (mode == blink_OFF)      ESP_pin_static(pin, LOW);
+  else if (mode == blink_ON)  ESP_pin_static(pin, HIGH);
+}
+
+void ESP_Blink_Engine(uint8_t fpin, unsigned int OnTime, unsigned int OffTime, bool isPause) {
+  if (fpin >= ESP_pin_size) return;
+  const unsigned long now = millis();
+
+  const unsigned long interval = esp_LED_state[fpin] ? OnTime : OffTime;
+  if (now - esp_LED_pm[fpin] < interval) return;
+
+  esp_LED_pm[fpin]    = now;
+  esp_LED_state[fpin] = esp_LED_state[fpin] ? LOW : HIGH;
+  esp_LED_counting[fpin]++;
+
+  if (!isPause) ESP_pin_static(fpin, esp_LED_state[fpin]);
+  else          ESP_pin_static(fpin, LOW);
 }
 
 void run_ESP_Blink() {
   for (uint8_t pin = 0; pin < ESP_pin_size; pin++) {
     if (esp_LED_isPause[pin]) continue;
 
-    uint8_t mode = esp_LED_mode[pin];
+    switch (esp_LED_mode[pin]) {
+      case blink_STANDBY:
+        ESP_Blink_Engine(pin, 50, TEN_SECOND, false);
+        break;
 
-    if (mode == blink_STANDBY) {
-      ESP_Blink_Engine(pin, 50, TEN_SECOND, false);
-    }
-    else if (mode == blink_MSG) {
-      ESP_Blink_Engine(pin, 50, 50, false);
-      
-      if (esp_LED_counting[pin] >= 3) {
-        esp_LED_counting[pin] = 0;
-        esp_LED_mode[pin] = blink_OFF;
-      }
-    }
-    else if (mode == blink_AP_ACTIVE) {
-      if (esp_LED_counting[pin] <= 2){
-        ESP_Blink_Engine(pin, QTR_SECOND, QTR_SECOND, false);
-      } else if (esp_LED_counting[pin] > 2) {
-        ESP_Blink_Engine(pin, ONE_SECOND, ONE_SECOND, true);
-      } 
-      if (esp_LED_counting[pin] >= 5){
-        esp_LED_counting[pin] = 0; 
-      }
-    }
-    else if (mode == blink_OPEN) {
-      ESP_Blink_Engine(pin, TWO_SECOND, QTR_SECOND, false);
-    }
-    else if (mode == blink_CLOSE) {
-      ESP_Blink_Engine(pin, QTR_SECOND, TWO_SECOND, false);
-    }
-    else if (mode == blink_RUNNING) {
-      ESP_Blink_Engine(pin, HALF_SECOND, HALF_SECOND, false);
-    }
-    else if (mode == blink_WARNING) {
-      if (esp_LED_counting[pin] <= 5){
-        ESP_Blink_Engine(pin, ONE_SECOND, QTR_SECOND, false);
-      } else if (esp_LED_counting[pin] > 5) {
-        ESP_Blink_Engine(pin, ONE_SECOND, ONE_SECOND, true); 
-      } 
-      if (esp_LED_counting[pin] >= 8){
-        esp_LED_counting[pin] = 0; 
-      }
-    }
-    else if (mode == blink_CRITICAL) {
-      if (esp_LED_counting[pin] <= 5){
-        ESP_Blink_Engine(pin, HALF_SECOND, HALF_SECOND, false);
-      } else if (esp_LED_counting[pin] > 5) {
-        ESP_Blink_Engine(pin, ONE_SECOND, ONE_SECOND, true);
-      } 
-      if (esp_LED_counting[pin] >= 10){
-        esp_LED_counting[pin] = 0;
-      }
-    }
-    else if (mode == blink_ERROR) {
-      if (esp_LED_counting[pin] <= 5){
-        ESP_Blink_Engine(pin, ONE_SECOND, ONE_SECOND, false);
-      } else if (esp_LED_counting[pin] > 5) {
-        ESP_Blink_Engine(pin, 100, HALF_SECOND, false);
-      } 
-      if (esp_LED_counting[pin] >= 20){
-        esp_LED_counting[pin] = 0; 
-      }
-    }
-    else if (mode == 9) { 
-      if (esp_LED_counting[pin] <= 5){
-        ESP_Blink_Engine(pin, 1000, 1000, false);
-      } else if (esp_LED_counting[pin] > 5) {
-        ESP_Blink_Engine(pin, 1000, 1000, true);
-      }
-    }
-    else if (mode == 20) {
-      if (esp_LED_counting[pin] <= 5){
-        ESP_Blink_Engine(pin, 1000, 100, false);
-      }
-      else if ((esp_LED_counting[pin] >= 5) && (esp_LED_counting[pin] < 25)) {
-        ESP_Blink_Engine(pin, 100, 100, false);
-      }
-      else if ((esp_LED_counting[pin] >= 25) && (esp_LED_counting[pin] < 30)) {
-        ESP_Blink_Engine(pin, 2000, 2000, false);
-      }
-      else if ((esp_LED_counting[pin] >= 30) && (esp_LED_counting[pin] < 50)) {
-        ESP_Blink_Engine(pin, 50, 100, false);
-      }
-      else if ((esp_LED_counting[pin] >= 50) && (esp_LED_counting[pin] < 55)) {
-        ESP_Blink_Engine(pin, 1000, 1000, true);
-      }
-      else if ((esp_LED_counting[pin] >= 55) && (esp_LED_counting[pin] < 60)) {
-        ESP_Blink_Engine(pin, 2000, 70, false);
-      }
-      
-      if (esp_LED_counting[pin] >= 56){
-        esp_LED_counting[pin] = 0; 
-      }
-    }
-  }
-}
+      case blink_MSG:   // 3 quick flashes, then off
+        ESP_Blink_Engine(pin, 50, 50, false);
+        if (esp_LED_counting[pin] >= 6) {
+          esp_LED_counting[pin] = 0;
+          esp_LED_mode[pin]     = blink_OFF;
+          ESP_pin_static(pin, LOW);
+        }
+        break;
 
+      case blink_AP_ACTIVE: // fast, then slow
+        if (esp_LED_counting[pin] < 6) ESP_Blink_Engine(pin, QTR_SECOND, QTR_SECOND, false);
+        else                           ESP_Blink_Engine(pin, ONE_SECOND, ONE_SECOND, true);
+        if (esp_LED_counting[pin] >= 10) esp_LED_counting[pin] = 0;
+        break;
 
-void ESP_Blink_Engine(const uint8_t fpin, unsigned int OnTime, unsigned int OffTime, bool isPause) {
-  unsigned long esp_LED_cm = millis();
-  esp_LED_blink_enabled[fpin] = false;
+      case blink_OPEN:   ESP_Blink_Engine(pin, TWO_SECOND, QTR_SECOND, false); break;
+      case blink_CLOSE:  ESP_Blink_Engine(pin, QTR_SECOND, TWO_SECOND, false); break;
+      case blink_RUNNING: ESP_Blink_Engine(pin, HALF_SECOND, HALF_SECOND, false); break;
 
-  if((esp_LED_state[fpin] == HIGH) && (esp_LED_cm - esp_LED_pm[fpin] >= OnTime)) {
-    esp_LED_state[fpin]  = LOW;  
-    esp_LED_pm[fpin] = esp_LED_cm;
-    esp_LED_counting[fpin]++;
-    esp_LED_blink_enabled[fpin] = true;
-  }
-  else if ((esp_LED_state[fpin] == LOW) && (esp_LED_cm - esp_LED_pm[fpin] >= OffTime)) {
-    esp_LED_state[fpin]  = HIGH;  
-    esp_LED_pm[fpin] = esp_LED_cm;
-    esp_LED_blink_enabled[fpin] = true;
-  }
+      case blink_WARNING:
+        if (esp_LED_counting[pin] <= 5) ESP_Blink_Engine(pin, ONE_SECOND, QTR_SECOND, false);
+        else                            ESP_Blink_Engine(pin, ONE_SECOND, ONE_SECOND, true);
+        if (esp_LED_counting[pin] >= 16) esp_LED_counting[pin] = 0;
+        break;
 
-  if(esp_LED_blink_enabled[fpin] == true) {
-    if (isPause == false){
-      ESP_pin_static(fpin, esp_LED_state[fpin]);
+      case blink_CRITICAL:
+        if (esp_LED_counting[pin] <= 5) ESP_Blink_Engine(pin, HALF_SECOND, HALF_SECOND, false);
+        else                            ESP_Blink_Engine(pin, ONE_SECOND, ONE_SECOND, true);
+        if (esp_LED_counting[pin] >= 20) esp_LED_counting[pin] = 0;
+        break;
+
+      case blink_ERROR:
+        if (esp_LED_counting[pin] <= 5) ESP_Blink_Engine(pin, ONE_SECOND, ONE_SECOND, false);
+        else                            ESP_Blink_Engine(pin, 100, HALF_SECOND, false);
+        if (esp_LED_counting[pin] >= 40) esp_LED_counting[pin] = 0;
+        break;
+
+      case blink_DISCONECTED:
+        if (esp_LED_counting[pin] <= 5) ESP_Blink_Engine(pin, ONE_SECOND, 100, false);
+        else if (esp_LED_counting[pin] < 25) ESP_Blink_Engine(pin, 100, 100, false);
+        else                            ESP_Blink_Engine(pin, TWO_SECOND, TWO_SECOND, true);
+        if (esp_LED_counting[pin] >= 30) esp_LED_counting[pin] = 0;
+        break;
+
+      default:
+        break;
     }
   }
 }

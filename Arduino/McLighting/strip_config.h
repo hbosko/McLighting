@@ -31,15 +31,18 @@ void write_strip_config_FS(void){
   DEBUG_PRINTLN("Saving Strip cfg: TRUE");
 
   JsonDocument jsonBuffer;
-  JsonObject json = jsonBuffer.to<JsonObject>();
 
-  json[F("count")]    = WS2812FXStripSettings.stripSize;
-  json[F("rgb")]      = WS2812FXStripSettings.RGBOrder;
-  json[F("pin")]      = WS2812FXStripSettings.pin;
-  json[F("khz")]      = WS2812FXStripSettings.pixelType;
-  json[F("udp_mode")] = Udp_mode_str;
-  json[F("udp_m")]    = WS2812FXStripSettings.udpMaster;
-  json[F("udp_r")]    = WS2812FXStripSettings.udpReciever;
+  jsonBuffer[F("count")]    = WS2812FXStripSettings.stripSize;
+  jsonBuffer[F("rgb")]      = WS2812FXStripSettings.RGBOrder;
+  jsonBuffer[F("pin")]      = WS2812FXStripSettings.pin;
+  jsonBuffer[F("khz")]      = WS2812FXStripSettings.pixelType;
+    #ifdef ENABLE_UDP
+      jsonBuffer[F("udp_mode")] = udp_mode_str(); 
+    #endif
+  jsonBuffer[F("udp_m")]    = WS2812FXStripSettings.udpMaster;
+  jsonBuffer[F("udp_r")]    = WS2812FXStripSettings.udpReciever;
+
+  jsonBuffer.shrinkToFit();
 
   File configFile = LittleFS.open(strip_config_path, "w");
   if (!configFile) {
@@ -48,16 +51,12 @@ void write_strip_config_FS(void){
     return;
   }
   
-  serializeJson(json, configFile);
-
+  serializeJson(jsonBuffer, configFile);
   configFile.close();
+  
   updateFS_strip_config = false;
-
-    ws.textAll("Strip cfg Saved"); 
-
-    //notifyClients(notify_evt,"Strip saved");
+  ws.textAll("Strip cfg Saved"); 
 }
-
 
 bool read_strip_config_FS(void) {
   updateFS_strip_config = true;
@@ -69,24 +68,25 @@ bool read_strip_config_FS(void) {
 
       JsonDocument json;
       DeserializationError error = deserializeJson(json, configFile);
+      configFile.close();
 
       DEBUG_PRINTLN("stripconfig.json: ");
       if (!error) {
         DEBUG_PRINTLN("Parsed successfully!");
 
-        WS2812FXStripSettings.stripSize     = json[F("count")]            ? json[F("count")].as<uint16_t>() : NUMLEDS;
-        WS2812FXStripSettings.RGBOrder      = json[F("rgb")]              ? json[F("rgb")].as<uint8_t>() : NEO_GRB;
-        WS2812FXStripSettings.pin           = json[F("pin")]              ? json[F("pin")].as<uint8_t>() : LED_PIN;
-        WS2812FXStripSettings.pixelType     = json[F("khz")]              ? json[F("khz")].as<uint8_t>() : LED_KHZ_TYPE;
-        WS2812FXStripSettings.udpMaster     = json[F("udp_m")].is<bool>() ? json[F("udp_m")].as<bool>() : false;
-        WS2812FXStripSettings.udpReciever   = json[F("udp_r")].is<bool>() ? json[F("udp_r")].as<bool>() : false;
+        WS2812FXStripSettings.stripSize   = json[F("count")] | NUMLEDS;
+        WS2812FXStripSettings.RGBOrder    = json[F("rgb")]   | NEO_GRB;
+        WS2812FXStripSettings.pin         = json[F("pin")]   | LED_PIN;
+        WS2812FXStripSettings.pixelType   = json[F("khz")]   | LED_KHZ_TYPE;
+        WS2812FXStripSettings.udpMaster   = json[F("udp_m")] | false;
+        WS2812FXStripSettings.udpReciever = json[F("udp_r")] | false;
 
-        configFile.close();
+        // npr. if (json[F("udp_mode")] == "listen") Udp_mode = UDP_MODE_LISTEN;
+
         updateFS_strip_config = false;
         return true;
       } else {
         DEBUG_PRINTLN("Failed to load json config!");
-        configFile.close();
       }
     } else {
       DEBUG_PRINTLN("Failed to open /stripconfig.json");
@@ -142,15 +142,8 @@ void init_Strip() {
     #endif
 
     strip->start();
-
     //  init_strip_state_path();
-
   }
 
   if(Mode != HOLD) Mode = SET_MODE;
-  
-  //save_strip_config_ticker.detach();
-  //save_strip_config_ticker.once(save_ticker_config_time, Trigger_Save_Config);
-  
 }
-

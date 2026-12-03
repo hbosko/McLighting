@@ -88,8 +88,6 @@ bool write_strip_state_FS(){
 }
 
 
-
-
 bool read_strip_state_FS() {
   updateFS_strip_state = true;
   if (LittleFS.exists(strip_state_path)) {
