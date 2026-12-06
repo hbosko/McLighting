@@ -7,22 +7,10 @@ DNSServer                 dnsServer;
 ESPAsyncHTTPUpdateServer  updateServer;
 
 #ifdef ENABLE_webSockets
-  AsyncWebSocket ws("/ws");
+  constexpr uint8_t WS_MAX_CLIENTS = 3;
+  AsyncWebSocket ws(ws_path);
 #endif
 
-#ifdef ENABLE_UDP
-#if defined(ESP8266)
-  WiFiUDP  udp;
-#else
-  WiFiUDP  udp; 
-#endif
-  uint16_t  udpPort          = 4211;
-  uint8_t   Udp_mode         = 1; 
-  uint8_t   udp_connected    = 0;
-  uint32_t  udp_last_beacon  = 0;
-  IPAddress udp_last_ip((uint32_t)0);
-  char      udp_rx[1024];
-#endif
 
 AsyncMqttClient mqttClient;
 
@@ -70,11 +58,11 @@ constexpr char CLIENT_SLOT_NAME[CL_COUNT][10] = {
 uint8_t client_loged_out      = 0;
 uint8_t client_loged_out_last = 0;
 
-// ------ board type
-uint8_t conf_type           = 0;
-uint8_t conf_sub_type       = 0;
-char    custom_type[32]     = "WMANAGER";
-char    custom_sub_type[32] = "wmanager";
+constexpr uint8_t TYPE_CUSTOM = 99;
+uint8_t conf_type           = TYPE_CUSTOM;
+uint8_t conf_sub_type       = TYPE_CUSTOM;
+char    custom_type[32]     = {"SMART_LED"};
+char    custom_sub_type[32] = {"smart_led"};
 
 uint32_t globalSessionToken = 0;
 

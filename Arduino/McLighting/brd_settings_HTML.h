@@ -1,3 +1,5 @@
+#pragma once
+
 //File: brd_settings.html.gz, Size: 3940
 #define brd_settings_html_gz_len 3940
 const uint8_t brd_settings_html_gz[] PROGMEM = {  

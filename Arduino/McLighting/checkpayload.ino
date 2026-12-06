@@ -1,7 +1,6 @@
 
-extern uint32_t lastUdpSendTime;
-
 void autoTick() {
+  if (strip == nullptr) return;
   strip->setColor(autoParams[autoCount][0]);
   strip->setSpeed(convertSpeed((char)autoParams[autoCount][1]));
   strip->setMode((char)autoParams[autoCount][2]);
@@ -13,6 +12,7 @@ void autoTick() {
 }
 
 void handleAutoStart() {
+  if (strip == nullptr) return;
   autoCount = 0;
   autoTick();
   strip->start();
@@ -20,13 +20,15 @@ void handleAutoStart() {
 
 void handleAutoStop() {
   autoTicker.detach();
-  strip->stop();
+  if (strip != nullptr) strip->stop();
 }
 
 void handleSetWS2812FXMode(const char * mypayload) {
   Mode = SET_MODE;
   char ws2812fx_mode_tmp = (char) strtol((const char *) &mypayload[1], NULL, 10);
-  ws2812fx_mode = constrain(ws2812fx_mode_tmp, 0, strip->getModeCount() - 1);
+  const int mode_count = (strip != nullptr) ? (int)strip->getModeCount() : 0;
+  if (mode_count <= 0) return;
+  ws2812fx_mode = constrain(ws2812fx_mode_tmp, 0, mode_count - 1);
 }
 
 #ifdef ENABLE_LEGACY_ANIMATIONS
@@ -104,7 +106,7 @@ void handleSetSingleLED(const char * mypayload, char firstChar = 0) {
   char led = atoi(templed);
 
 //  DEBUG_PRINTLN("led value: [%i]. Entry threshold: <= [%i] (=> %s)\n", led, strip->numPixels(), mypayload );
-  if (led <= strip->numPixels()) {
+  if (strip != nullptr && led < strip->numPixels()) {
     char redhex[3];
     char greenhex[3];
     char bluehex[3];
@@ -114,15 +116,15 @@ void handleSetSingleLED(const char * mypayload, char firstChar = 0) {
     redhex[2] = 0x00;
     greenhex[2] = 0x00;
     bluehex[2] = 0x00;
-    ledstates[led].red =   strtol(redhex, NULL, 16);
-    ledstates[led].green = strtol(greenhex, NULL, 16);
-    ledstates[led].blue =  strtol(bluehex, NULL, 16);
+    const uint8_t red   = (uint8_t)strtol(redhex, NULL, 16);
+    const uint8_t green = (uint8_t)strtol(greenhex, NULL, 16);
+    const uint8_t blue  = (uint8_t)strtol(bluehex, NULL, 16);
 //    DEBUG_PRINTLN("rgb.red: [%s] rgb.green: [%s] rgb.blue: [%s]\n", redhex, greenhex, bluehex);
 //    DEBUG_PRINTLN("rgb.red: [%i] rgb.green: [%i] rgb.blue: [%i]\n", strtol(redhex, NULL, 16), strtol(greenhex, NULL, 16), strtol(bluehex, NULL, 16));
 //    DEBUG_PRINTLN("WS: Set single led [%i] to [%i] [%i] [%i] (%s)!\n", led, ledstates[led].red, ledstates[led].green, ledstates[led].blue, mypayload);
 
 
-    strip->setPixelColor(led, ledstates[led].red, ledstates[led].green, ledstates[led].blue);
+    strip->setPixelColor(led, red, green, blue);
     strip->show();
   }
   #ifdef ENABLE_LEGACY_ANIMATIONS
@@ -177,16 +179,11 @@ void handleRangeDifferentColors(const char * mypayload) {
 }
 
 
-void CheckPayload(const char* payload, size_t len) {
-  if (len == 0 || payload == nullptr) return;
+constexpr size_t STRIP_PAYLOAD_MAX = 128;
 
-    #ifdef ENABLE_UDP
-      if (Udp_mode == UDP_MODE_BROADCAST && payload[0] != '$' && payload[0] != '~' && strstr(payload, "reboot") == nullptr) {
-        if (millis() - lastUdpSendTime > 10) { 
-          sendUdpUnicastToGroup(payload, len);
-        }
-      }
-    #endif
+bool handle_strip_payload(const char* payload, size_t len) {
+  if (payload == nullptr || len == 0) return false;
+  if (len > STRIP_PAYLOAD_MAX) return false;
 
   if (payload[0] == '#') {
     isCustomPaletteActive = false;
@@ -273,7 +270,6 @@ void CheckPayload(const char* payload, size_t len) {
   else if (payload[0] == '!') {
     handleSetSingleLED(payload, 1);
       DEBUG_PRINTLN("Set single LED to:: ");
-    notifyClients(notify_evt, notify_OK);
     
       save_strip_state_ticker.detach();
       save_strip_state_ticker.once(save_ticker_state_time, Trigger_Save_State);
@@ -282,13 +278,15 @@ void CheckPayload(const char* payload, size_t len) {
   else if (payload[0] == '+') {
     handleSetDifferentColors(payload);
       DEBUG_PRINTLN("Set multiple LED to:: ");
-    notifyClients(notify_evt, notify_OK);
   }
 
   else if (payload[0] == 'R') {
-    handleRangeDifferentColors(payload);
+
+    char ranges[STRIP_PAYLOAD_MAX];
+    memcpy(ranges, payload, len);
+    ranges[len] = '\0';
+    handleRangeDifferentColors(ranges);
       DEBUG_PRINTLN("Set range of LEDs to:: ");
-    notifyClients(notify_evt, notify_OK);
   }
 
   #ifdef ENABLE_LEGACY_ANIMATIONS
@@ -297,8 +295,6 @@ void CheckPayload(const char* payload, size_t len) {
 
         DEBUG_PRINT("Set named Mode to:: ");
         DEBUG_PRINTLN(&payload[1]);
-
-      notifyClients(notify_evt, notify_OK);
 
         save_strip_state_ticker.detach();
         save_strip_state_ticker.once(save_ticker_state_time, Trigger_Save_State);
@@ -319,7 +315,6 @@ void CheckPayload(const char* payload, size_t len) {
     
       DEBUG_PRINT("Set WS2812 Mode: ");
       DEBUG_PRINTLN(payload);
-    notifyClients(notify_evt, notify_OK);
 
       save_strip_state_ticker.detach();
       save_strip_state_ticker.once(save_ticker_state_time, Trigger_Save_State);
@@ -333,7 +328,7 @@ void CheckPayload(const char* payload, size_t len) {
 
       isCustomPaletteActive = false;
 
-    if (paletteIdx >= 0 && paletteIdx < BUILTIN_PALETTE_COUNT) {
+    if (strip != nullptr && paletteIdx < BUILTIN_PALETTE_COUNT) {
       WS2812FX::Segment* seg = strip->getSegment(0);
       if (seg != nullptr) {
         seg->colors[0] = pgm_read_dword(&(BuiltInPalettes[paletteIdx][0]));
@@ -354,9 +349,8 @@ void CheckPayload(const char* payload, size_t len) {
       DEBUG_PRINT("C - paletteIdx: ");
       DEBUG_PRINTLN(paletteIdx);
 
+    if (strip != nullptr && paletteIdx < actual_custom_palette_count) {
       isCustomPaletteActive = true;
-
-    if (paletteIdx >= 0 && paletteIdx < actual_custom_palette_count) {
       if (strip->getMode() == FX_MODE_STATIC) {
         strip->setMode(FX_MODE_PALETTE_STATIC); 
       } 
@@ -387,10 +381,26 @@ void CheckPayload(const char* payload, size_t len) {
     }
   }
 
+  return true;
+}
+
+void CheckPayload(const char* payload, size_t len) {
+  if (payload == nullptr || len == 0) return;
+
   if (len >= 7 && strncmp(payload, "ESP-rbt", 7) == 0) {
-    DEBUG_PRINTLN("REbooT WS!");
+    DEBUG_PRINTLN(F("Reboot via WS/UDP/MQTT"));
     esp_reboot = true;
+    return;
   }
 
+  #ifdef ENABLE_UDP
+    if (Udp_mode == UDP_MODE_BROADCAST && payload[0] != '$' && payload[0] != '~') {
+      if (millis() - udp_last_send > UDP_RELAY_MIN_MS) {
+        sendUdpUnicastToGroup(payload, len);
+      }
+    }
+  #endif
+
+  handle_strip_payload(payload, len);
 }
 

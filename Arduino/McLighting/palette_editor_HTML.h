@@ -1,3 +1,4 @@
+#pragma once
 
 #define palette_editor_html_gz_len 3034
 const uint8_t palette_editor_html_gz[] PROGMEM = {  

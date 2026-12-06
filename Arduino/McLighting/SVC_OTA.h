@@ -1,6 +1,11 @@
 #ifdef ENABLE_OTA
 
 void init_OTA(const char* ota_name) {
+  if (ota_name == nullptr || ota_name[0] == '\0') {
+    DEBUG_PRINTLN(F("OTA: no hostname, skipped"));
+    return;
+  }
+
   DEBUG_PRINTLN(F("OTA enabled"));
   OTA_enabled = 1;
 
@@ -8,9 +13,9 @@ void init_OTA(const char* ota_name) {
   ArduinoOTA.setPassword(login_password);
 
   ArduinoOTA.onStart([]() {
-    const bool is_flash = (ArduinoOTA.getCommand() == U_FLASH);
-    DEBUG_PRINTLN(is_flash ? F("OTA: sketch") : F("OTA: filesystem"));
-    notifyClients(notify_evt, "OTA start");
+    const bool is_fs = (ArduinoOTA.getCommand() != U_FLASH);
+    DEBUG_PRINTLN(is_fs ? F("OTA: filesystem") : F("OTA: sketch"));
+    publish_WS("OTA start");
   });
 
   ArduinoOTA.onEnd([]() {
@@ -81,3 +86,42 @@ void loop_MDNS() {
 #else
 void loop_MDNS() {}
 #endif
+
+#ifndef ENABLE_OTA
+  static inline void loop_OTA() {}
+#else
+  static inline void loop_OTA() { if (OTA_enabled) ArduinoOTA.handle(); }
+#endif
+
+void services_poll() {
+  static bool was_connected = false;
+  static bool mdns_started  = false;
+  static bool ota_started   = false;
+
+  const bool connected = (WiFi.status() == WL_CONNECTED);
+
+  if (connected && !was_connected) {
+    #ifdef ENABLE_MDNS
+      if (!mdns_started) {
+        if (device_name[0] != '\0') {
+          init_MDNS(device_name);
+          mdns_started = (MDNS_connected != 0);
+        }
+      }
+      #if defined(ESP8266)
+        else MDNS.notifyAPChange();     // new IP / new AP: re-announce
+      #endif
+    #endif
+    #ifdef ENABLE_OTA
+      if (!ota_started && device_name[0] != '\0') {
+        init_OTA(device_name);
+        ota_started = (OTA_enabled != 0);
+      }
+    #endif
+  }
+  was_connected = connected;
+
+  (void)mdns_started; (void)ota_started;
+  loop_MDNS();
+  loop_OTA();
+}

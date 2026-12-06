@@ -1,6 +1,13 @@
 
 #define LED_PIN 2
 #define NUMLEDS 100
+
+#ifndef MAX_LEDS
+  #define MAX_LEDS 1500
+#endif
+#ifndef MAX_LEDS_FALLBACK
+  #define MAX_LEDS_FALLBACK 300
+#endif
 #define LED_KHZ_TYPE 1   // 1 = 800kHz (WS2812B), 2 = 400kHz (WS2811)
 
 int ws2812fx_mode   = 40;
@@ -39,5 +46,5 @@ struct ledstate
 };
 
 typedef struct ledstate LEDState;
-LEDState ledstates[NUMLEDS];
+
 LEDState main_color = { 64, 254, 128 };

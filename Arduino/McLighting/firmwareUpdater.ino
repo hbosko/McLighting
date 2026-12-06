@@ -79,7 +79,7 @@ bool fw_update(uint8_t state, const char* msg, char* out, size_t out_len) {
 static void fw_status_publish(uint8_t state, const char* msg) {
   #ifdef ENABLE_MQTT
     char buf[320];
-    if (fw_update(state, msg, buf, sizeof(buf))) notifyClients(mqtt_firmware_status, buf);
+    if (fw_update(state, msg, buf, sizeof(buf))) publish_WS(buf);
   #else
     (void)state; (void)msg;
   #endif
@@ -87,14 +87,14 @@ static void fw_status_publish(uint8_t state, const char* msg) {
 
 void update_started() {
   DEBUG_PRINTLN(F("FW: update started"));
-  notifyClients(notify_evt, "Firmware update starting");
+  publish_WS("Firmware update starting");
   fw_status_publish(FW_status_START, "0");
   OTA_fw_update_running = true;
 }
 
 void update_finished() {
   DEBUG_PRINTLN(F("FW: update finished"));
-  notifyClients(notify_evt, "Firmware update done!");
+  publish_WS("Firmware update done!");
   fw_status_publish(FW_status_FINISH, "0");
   OTA_fw_update_running = false;
 }

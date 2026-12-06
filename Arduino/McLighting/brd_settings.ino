@@ -1,6 +1,6 @@
 
-constexpr char default_type[]    = "SMART_LED";
-constexpr char default_subtype[] = "smart_led";
+//constexpr char default_type[]    = "SMART_LED";
+//constexpr char default_subtype[] = "smart_led";
 
 constexpr char custom_types[][8]     = { "Smart", "Dumb" };
 constexpr char custom_sub_types[][8] = { "yes", "No", "etc" };
@@ -23,7 +23,7 @@ const ModuleDefinition* poisci_modul(uint8_t iskana_id) {
 
 const char* MODULE_TYPE(uint8_t id) {
   if (id == 0)  return default_type;
-  if (id == 99) return custom_type[0] ? custom_type : (const char*)"CUSTOM";
+  if (id == 99) return (custom_type[0] != '\0') ? custom_type : (const char*)"CUSTOM";
   if (id >= 1 && id <= CUSTOM_TYPES_size) return custom_types[id - 1];
   const ModuleDefinition* m = poisci_modul(id);
   return (m != nullptr) ? m->type : "Unknown";
@@ -31,7 +31,7 @@ const char* MODULE_TYPE(uint8_t id) {
 
 const char* MODULE_sub_TYPE(uint8_t id) {
   if (id == 0)  return default_subtype;
-  if (id == 99) return custom_sub_type[0] ? custom_sub_type : (const char*)"CUSTOM";
+  if (id == 99) return (custom_sub_type[0] != '\0') ? custom_sub_type : (const char*)"CUSTOM";
   if (id >= 1 && id <= CUSTOM_SUB_TYPES_size) return custom_sub_types[id - 1];
   const ModuleDefinition* m = poisci_modul(id);
   return (m != nullptr) ? m->sub_type : "Unknown";
@@ -43,7 +43,7 @@ void brd_json(Print& output) {
   JsonObject doc_type    = doc[F("TYPE")].to<JsonObject>();
   JsonObject doc_subtype = doc[F("SUB_TYPE")].to<JsonObject>();
 
-  char key[4];
+  char key[8];
   for (size_t i = 0; i < STEVILO_MODULOV; i++) {
     itoa(SEZNAM_MODULOV[i].id, key, 10);
     doc_type[key]    = SEZNAM_MODULOV[i].type;
@@ -79,7 +79,7 @@ void init_MODULE_pins() {
 
 void init_esp_settings() {
   if (!LittleFS.exists(esp_settings_path)) {
-    write_esp_settings(esp_settings_path);
+    serialize_esp_settings_to_path(esp_settings_path);
   } else {
     read_esp_settings(esp_settings_path);
   }
@@ -91,10 +91,10 @@ static bool apply_esp_settings_json(JsonDocument& json) {
   conf_type     = json[F("type")][F("type")]     | conf_type;
   conf_sub_type = json[F("type")][F("sub_type")] | conf_sub_type;
 
-  const char* c_type_str = json[F("custom")][F("c_type")] | (const char*)nullptr;
+  const char* c_type_str = json[F("custom")][F("c_type")] | static_cast<const char*>(nullptr);
   if (c_type_str != nullptr) copy_cstr(custom_type, sizeof(custom_type), c_type_str);
 
-  const char* c_sub_str = json[F("custom")][F("c_sub_type")] | (const char*)nullptr;
+  const char* c_sub_str = json[F("custom")][F("c_sub_type")] | static_cast<const char*>(nullptr);
   if (c_sub_str != nullptr) copy_cstr(custom_sub_type, sizeof(custom_sub_type), c_sub_str);
 
   JsonObject pinz = json[F("pin")];
@@ -128,7 +128,9 @@ void handle_esp_settings_save(AsyncWebServerRequest* request) {
       apply_esp_settings_json(json);
 
       serialize_esp_settings_to_path(esp_settings_path);
-      notifyClients(notify_evt, "esp settings saved!");
+      publish_WS("esp settings saved!");
+
+      esp_reboot       = true;
       dynamic_redirect = true;
     }
     else if (strcmp(name, "default") == 0) {
@@ -148,7 +150,7 @@ void handle_esp_settings_save(AsyncWebServerRequest* request) {
 }
 
 
-void serialize_esp_settings(Print& output) {
+size_t serialize_esp_settings(Print& output) {
   JsonDocument doc;
 
   doc[F("type")][F("type")]         = conf_type;
@@ -168,22 +170,30 @@ void serialize_esp_settings(Print& output) {
     u[F("port")] = udpPort;
   #endif
 
-  serializeJson(doc, output);
+  return serializeJson(doc, output);
 }
 
 void serialize_esp_settings_to_path(const char* path) {
-  File file = LittleFS.open(path, "w");
+  char tmp[24];
+  if (!fs_tmp_path(path, tmp, sizeof(tmp))) return;
+
+  File file = LittleFS.open(tmp, "w");
   if (!file) {
     DEBUG_PRINTLN(F("esp.json open for write failed"));
     return;
   }
-  serialize_esp_settings(file);
+  const size_t written = serialize_esp_settings(file);
   file.close();
+
+  if (written == 0 || !fs_commit(tmp, path)) {
+    DEBUG_PRINTLN(F("esp.json write failed, old file kept"));
+    LittleFS.remove(tmp);
+  }
 }
 
 void write_esp_settings(const char* path) {
   serialize_esp_settings_to_path(path);
-  notifyClients(notify_evt, "brd settings saved!");
+  publish_WS("brd settings saved!");
   esp_reboot = true;
 }
 

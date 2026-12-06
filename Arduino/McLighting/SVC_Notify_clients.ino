@@ -1,20 +1,26 @@
 
-void notifyClients(const char* topic, const char* msg) {
-  if (msg == nullptr) return;
+void publish_WS(const char* msg) {
+  #ifdef ENABLE_webSockets
+    if (msg == nullptr) return;
 
-  if (!apActive) {
-    #ifdef ENABLE_webSockets
-      if (ws.count() > 0) ws.textAll(msg);
-    #endif
-  }
+    if (ws.count() == 0) return;
 
-  #ifdef ENABLE_MQTT
-    if (MQTT_connected == 1 && topic != nullptr && strcmp(topic, notify_none) != 0) {
-      publishMqtt(topic, msg);
-    }
+    char frame[72 + JSON_SCRATCH_SIZE];
+    const int n = snprintf(frame, sizeof(frame), "%s", msg);
+    if (n <= 0) return;
+    ws.textAll(frame, (n < (int)sizeof(frame)) ? (size_t)n : sizeof(frame) - 1);
+  #else
+    (void)msg;
   #endif
+}
 
-  #ifdef ENABLE_BLINK
-    esp_blink_mode(ESP_led, blink_MSG);
+void ws_publish_info() {
+  #ifdef ENABLE_webSockets
+    if (ws.count() == 0) return;
+
+    char buf[JSON_SCRATCH_SIZE];
+    const size_t n = ESPinfo_json(buf, sizeof(buf));
+    if (n == 0) return;
+    publish_WS(buf);
   #endif
 }

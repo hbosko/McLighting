@@ -1,9 +1,21 @@
+// UDP discovery / sync service.
+//
+// Protocol (one datagram = one request, the reply goes to the sender):
+//   "WM?"                  -> "WM!<name>,<board>,<fw>,<ip>,<port>,<mode>"
+//   "WM:GET"               -> same as "WM?"
+//   "WM:MODE=<0|1|2>"      -> "WM:OK"     0 off, 1 listen (slave), 2 broadcast (master)
+//   "WM:INFO"              -> the /esp/info JSON (one datagram)
+//   "PING|<type>"          -> "PONG|<type>|<sub_type>|<master|slave|standalone>"
+//                             only answered when <type> is our own type
+//   "<sub_type>|<frame>"   -> applied only in LISTEN mode
 
 #ifdef ENABLE_UDP
 
 DiscoveredDevice discoveredDevices[MAX_DISCOVERED_DEVICES];
-int discoveredDeviceCount = 0;
-uint32_t lastUdpSendTime = 0;
+int      discoveredDeviceCount = 0;
+UdpSettings_t UdpSettings;
+
+constexpr uint32_t UDP_PEER_EXPIRE_MS = 600000UL;   // 10 min
 
 const char* udp_mode_str() {
   switch (Udp_mode) {
@@ -18,6 +30,7 @@ uint16_t udp_get_port()     { return udpPort; }
 uint8_t  udp_get_mode()     { return Udp_mode; }
 bool     udp_is_connected() { return udp_connected != 0; }
 
+// ---- socket -------
 static void udp_bind() {
   udp.stop();
   if (Udp_mode == UDP_MODE_OFF) {
@@ -35,27 +48,29 @@ static void udp_bind() {
   DEBUG_PRINTF_P("UDP listening on %u\n", (unsigned)UDP_LOCAL_PORT);
 }
 
+void udp_cs_init() {
+  udp_load_settings();
+  udp_last_ip = WiFi.localIP();
+  udp_bind();
+}
+
 void udp_set_mode(uint8_t mode) {
   if (mode > UDP_MODE_BROADCAST) mode = UDP_MODE_OFF;
   Udp_mode = mode;
-  
-  WS2812FXStripSettings.udpMaster   = (Udp_mode == UDP_MODE_BROADCAST);
-  WS2812FXStripSettings.udpReciever = (Udp_mode == UDP_MODE_LISTEN);
-  
-  udp_last_beacon = millis();
-  if (mode == UDP_MODE_OFF) {
-    udp.stop();
-    udp_connected = 0;
-  } else {
-    udp_bind();
-  }
+
+  UdpSettings.udpMaster   = (Udp_mode == UDP_MODE_BROADCAST);
+  UdpSettings.udpReciever = (Udp_mode == UDP_MODE_LISTEN);
+
+  udp_last_beacon = millis(); 
+  udp_rebind_req  = true;
 }
 
+// ---- packets ----
 static size_t udp_build_identity(char* out, size_t out_len) {
-  const IPAddress ip = WiFi.localIP();
-  const int n = snprintf(out, out_len, "WM!%s,%s,%s,%u.%u.%u.%u,%u,%s",
-                         device_name, clean_board_name, FIRMWARE_VERSION,
-                         (unsigned)ip[0], (unsigned)ip[1], (unsigned)ip[2], (unsigned)ip[3],
+  char ipbuf[16];
+  ip_to_cstr(WiFi.localIP(), ipbuf, sizeof(ipbuf));
+  const int n = snprintf(out, out_len, "WM!%s,%s,%s,%s,%u,%s",
+                         device_name, clean_board_name, FIRMWARE_VERSION, ipbuf,
                          (unsigned)udpPort, udp_mode_str());
   return (n > 0 && (size_t)n < out_len) ? (size_t)n : 0;
 }
@@ -67,14 +82,76 @@ static void udp_reply(const IPAddress& to, uint16_t to_port, const char* data, s
   udp.endPacket();
 }
 
+// Broadcasts "PING|<type>" so devices of the same type answer with PONG.
 void discoverSameModules() {
   char pingMsg[64];
-  snprintf(pingMsg, sizeof(pingMsg), "PING|%s", MODULE_TYPE(conf_type));
-  udp_reply(IPAddress(255, 255, 255, 255), UDP_LOCAL_PORT, pingMsg, strlen(pingMsg));
+  const int n = snprintf(pingMsg, sizeof(pingMsg), "PING|%s", MODULE_TYPE(conf_type));
+  if (n <= 0 || (size_t)n >= sizeof(pingMsg)) return;
+  udp_reply(IPAddress(255, 255, 255, 255), UDP_LOCAL_PORT, pingMsg, (size_t)n);
 }
 
-void udp_handle_packet(const char* packet, size_t len, const IPAddress& from, uint16_t from_port) {
-  if (len == 0) return;
+void addDeviceToList(const char* ip, const char* typeData) {
+  if (ip == nullptr || typeData == nullptr) return;
+
+  for (int i = 0; i < discoveredDeviceCount; i++) {
+    if (strcmp(discoveredDevices[i].ip, ip) == 0) {
+      discoveredDevices[i].lastSeen = millis();
+      copy_cstr(discoveredDevices[i].type, sizeof(discoveredDevices[i].type), typeData);
+      return;
+    }
+  }
+  if (discoveredDeviceCount >= MAX_DISCOVERED_DEVICES) {
+
+    int oldest = 0;
+    for (int i = 1; i < discoveredDeviceCount; i++) {
+      if ((int32_t)(discoveredDevices[i].lastSeen - discoveredDevices[oldest].lastSeen) < 0) oldest = i;
+    }
+    if (millis() - discoveredDevices[oldest].lastSeen < UDP_PEER_EXPIRE_MS) return;
+    discoveredDevices[oldest] = discoveredDevices[discoveredDeviceCount - 1];
+    discoveredDeviceCount--;
+  }
+
+  DiscoveredDevice& d = discoveredDevices[discoveredDeviceCount];
+  copy_cstr(d.ip, sizeof(d.ip), ip);
+  copy_cstr(d.type, sizeof(d.type), typeData);
+  d.lastSeen = millis();
+  discoveredDeviceCount++;
+}
+
+// Master -> every discovered device of our own type/sub type.
+void sendUdpUnicastToGroup(const char* payload, size_t len) {
+  if (Udp_mode != UDP_MODE_BROADCAST) return;
+  if (payload == nullptr || len == 0) return;
+
+  const char* localSubType = MODULE_sub_TYPE(conf_sub_type);
+  const char* localType    = MODULE_TYPE(conf_type);
+
+  // "<type>|<sub_type>|" matched as a prefix of "<type>|<sub_type>|<mode>"
+  char targetMatchString[64];
+  const int n = snprintf(targetMatchString, sizeof(targetMatchString), "%s|%s|", localType, localSubType);
+  if (n <= 0 || (size_t)n >= sizeof(targetMatchString)) return;
+  const size_t matchLen = (size_t)n;
+
+  static char syncPayload[UDP_MAX_PACKET + 40];
+  const int m = snprintf(syncPayload, sizeof(syncPayload), "%s|%s", localSubType, payload);
+  if (m <= 0 || (size_t)m >= sizeof(syncPayload)) return;
+
+  for (int i = 0; i < discoveredDeviceCount; i++) {
+    yield();
+    if (strncmp(discoveredDevices[i].type, targetMatchString, matchLen) != 0) continue;
+
+    IPAddress targetIP;
+    if (targetIP.fromString(discoveredDevices[i].ip)) {
+      udp_reply(targetIP, UDP_LOCAL_PORT, syncPayload, (size_t)m);
+      yield();
+    }
+  }
+  udp_last_send = millis(); 
+}
+
+void udp_handle_packet(const char* packet, size_t len,
+                       const IPAddress& from, uint16_t from_port) {
+  if (packet == nullptr || len == 0) return;
 
   if (strncmp(packet, "WM?", 3) == 0 || strncmp(packet, "WM:GET", 6) == 0) {
     char out[160];
@@ -82,57 +159,87 @@ void udp_handle_packet(const char* packet, size_t len, const IPAddress& from, ui
     udp_reply(from, from_port, out, n);
     return;
   }
+
   if (strncmp(packet, "WM:MODE=", 8) == 0) {
     udp_set_mode((uint8_t)atoi(packet + 8));
     udp_reply(from, from_port, "WM:OK", 5);
     return;
   }
+
   if (strncmp(packet, "WM:INFO", 7) == 0) {
-    static char info[UDP_MAX_PACKET];
-    const size_t n = ESPinfo_json(info, sizeof(info));
-    udp_reply(from, from_port, info, n);
+    const size_t n = ESPinfo_json(json_scratch, sizeof(json_scratch));
+    udp_reply(from, from_port, json_scratch, n);
     return;
   }
 
   if (strncmp(packet, "PING|", 5) == 0) {
     const char* searchedType = packet + 5;
-    if (strcmp(searchedType, MODULE_TYPE(conf_type)) == 0) {
-      char pongMsg[96];
-      const char* myMode = (Udp_mode == UDP_MODE_BROADCAST) ? "master" : ((Udp_mode == UDP_MODE_LISTEN) ? "slave" : "standalone");
-      snprintf(pongMsg, sizeof(pongMsg), "PONG|%s|%s|%s", MODULE_TYPE(conf_type), MODULE_sub_TYPE(conf_sub_type), myMode);
-      udp_reply(from, from_port, pongMsg, strlen(pongMsg));
+    if (strcmp(searchedType, MODULE_TYPE(conf_type)) != 0) return;
+
+    const char* myMode = (Udp_mode == UDP_MODE_BROADCAST) ? "master"
+                       : (Udp_mode == UDP_MODE_LISTEN)    ? "slave"
+                                                          : "standalone";
+    char pongMsg[96];
+    const int n = snprintf(pongMsg, sizeof(pongMsg), "PONG|%s|%s|%s",
+                           MODULE_TYPE(conf_type), MODULE_sub_TYPE(conf_sub_type), myMode);
+    if (n > 0 && (size_t)n < sizeof(pongMsg)) {
+      udp_reply(from, from_port, pongMsg, (size_t)n);
     }
     return;
   }
 
   if (strncmp(packet, "PONG|", 5) == 0) {
-    addDeviceToList(from.toString().c_str(), packet + 5); 
-    return; 
+    char ipbuf[16];
+    ip_to_cstr(from, ipbuf, sizeof(ipbuf));
+    addDeviceToList(ipbuf, packet + 5);
+    return;
   }
 
-  if (Udp_mode == UDP_MODE_LISTEN) {
-    const char* pipeChar = strchr(packet, '|');
-    if (pipeChar != nullptr) {
-      char receivedSubType[32];
-      size_t subTypeLen = pipeChar - packet;
-      if (subTypeLen > 31) subTypeLen = 31;
-      strncpy(receivedSubType, packet, subTypeLen);
-      receivedSubType[subTypeLen] = '\0';
-
-      const char* actualPayload = pipeChar + 1;
-
-      if (strcmp(receivedSubType, MODULE_sub_TYPE(conf_sub_type)) == 0) {
-        bool backupMaster = WS2812FXStripSettings.udpMaster;
-        WS2812FXStripSettings.udpMaster = false; 
-
-        CheckPayload(actualPayload, strlen(actualPayload));
-
-        WS2812FXStripSettings.udpMaster = backupMaster;
+  if (strncmp(packet, "WM!", 3) == 0) {
+    const char* lastComma = strrchr(packet, ',');
+    if (lastComma != nullptr) {
+      char ipbuf[16];
+      ip_to_cstr(from, ipbuf, sizeof(ipbuf));
+      if (strcmp(lastComma + 1, "broadcast") == 0 || strcmp(lastComma + 1, "listen") == 0) {
+        char peer[64];
+        const int n = snprintf(peer, sizeof(peer), "%s|%s|%s",
+                               MODULE_TYPE(conf_type), MODULE_sub_TYPE(conf_sub_type),
+                               (strcmp(lastComma + 1, "broadcast") == 0) ? "master" : "slave");
+        if (n > 0 && (size_t)n < sizeof(peer)) addDeviceToList(ipbuf, peer);
       }
     }
+    return;
+  }
+
+  if (Udp_mode == UDP_MODE_LISTEN && strchr(packet, '|') == nullptr) {
+    const bool backupMaster = UdpSettings.udpMaster;
+    UdpSettings.udpMaster   = false;
+    CheckPayload(packet, len);
+    UdpSettings.udpMaster   = backupMaster;
+    return;
+  }
+
+  // "<sub_type>|<frame>" - only a listener applies it.
+  if (Udp_mode == UDP_MODE_LISTEN) {
+    const char* pipeChar = strchr(packet, '|');
+    if (pipeChar == nullptr) return;
+
+    char receivedSubType[33];
+    size_t subTypeLen = (size_t)(pipeChar - packet);
+    if (subTypeLen >= sizeof(receivedSubType)) subTypeLen = sizeof(receivedSubType) - 1;
+    memcpy(receivedSubType, packet, subTypeLen);
+    receivedSubType[subTypeLen] = '\0';
+
+    if (strcmp(receivedSubType, MODULE_sub_TYPE(conf_sub_type)) != 0) return;
+
+    const char* actualPayload = pipeChar + 1;
+
+    const bool backupMaster = UdpSettings.udpMaster;
+    UdpSettings.udpMaster   = false;
+    CheckPayload(actualPayload, strlen(actualPayload));
+    UdpSettings.udpMaster   = backupMaster;
   }
 }
-
 
 static void udp_save_settings() {
   serialize_esp_settings_to_path(esp_settings_path);
@@ -152,68 +259,21 @@ void udp_load_settings() {
 
   const uint8_t m = u[F("mode")] | (uint8_t)UDP_MODE_LISTEN;
   Udp_mode = (m <= UDP_MODE_BROADCAST) ? m : (uint8_t)UDP_MODE_OFF;
-  
-  WS2812FXStripSettings.udpMaster   = (Udp_mode == UDP_MODE_BROADCAST);
-  WS2812FXStripSettings.udpReciever = (Udp_mode == UDP_MODE_LISTEN);
+
+  UdpSettings.udpMaster   = (Udp_mode == UDP_MODE_BROADCAST);
+  UdpSettings.udpReciever = (Udp_mode == UDP_MODE_LISTEN);
 
   const uint16_t p = u[F("port")] | UDP_DEFAULT_PORT;
   udpPort = (p > 0) ? p : UDP_DEFAULT_PORT;
 }
 
-void udp_cs_init() {
-  udp_last_ip = WiFi.localIP();
-  udp_bind();
-}
-
-void addDeviceToList(const char* ip, const char* typeData) {
-  for (int i = 0; i < discoveredDeviceCount; i++) {
-    if (strcmp(discoveredDevices[i].ip, ip) == 0) {
-      discoveredDevices[i].lastSeen = millis();  
-      strncpy(discoveredDevices[i].type, typeData, 63);
-      discoveredDevices[i].type[63] = '\0';
-      return;
-    }
-  }
-  if (discoveredDeviceCount >= MAX_DISCOVERED_DEVICES) return;
-
-  strncpy(discoveredDevices[discoveredDeviceCount].ip, ip, 15);
-  discoveredDevices[discoveredDeviceCount].ip[15] = '\0';
-  strncpy(discoveredDevices[discoveredDeviceCount].type, typeData, 63);
-  discoveredDevices[discoveredDeviceCount].type[63] = '\0';
-  discoveredDevices[discoveredDeviceCount].lastSeen = millis();
-  discoveredDeviceCount++;
-}
-
-void sendUdpUnicastToGroup(const char* payload, size_t len) {
-  if (Udp_mode != UDP_MODE_BROADCAST) return;
-
-  char syncPayload[128];
-  snprintf(syncPayload, sizeof(syncPayload), "%s|%s", MODULE_sub_TYPE(conf_sub_type), payload);
-
-  const char* localSubType = MODULE_sub_TYPE(conf_sub_type);
-  const char* localType = MODULE_TYPE(conf_type);
-
-  char targetMatchString[64];
-  snprintf(targetMatchString, sizeof(targetMatchString), "%s|%s", localType, localSubType);
-  size_t matchLen = strlen(targetMatchString);
-
-  for (int i = 0; i < discoveredDeviceCount; i++) {
-    yield();
-    if (strncmp(discoveredDevices[i].type, targetMatchString, matchLen) == 0 && 
-       (discoveredDevices[i].type[matchLen] == '\0' || discoveredDevices[i].type[matchLen] == '|')) {
-      
-      IPAddress targetIP;
-      if (targetIP.fromString(discoveredDevices[i].ip)) {
-        udp_reply(targetIP, UDP_LOCAL_PORT, syncPayload, strlen(syncPayload));
-      }
-    }
-  }
-  lastUdpSendTime = millis();
-}
-
-
-
+// ---- loop ------
 void handleUdpSync_loop() {
+  if (udp_rebind_req) {
+    udp_rebind_req = false;
+    udp_bind();
+  }
+
   if (WiFi.status() != WL_CONNECTED) {
     udp_connected = 0;
     return;
@@ -239,6 +299,16 @@ void handleUdpSync_loop() {
     }
   }
 
+  static uint32_t udp_expire_at = 0;
+  if ((int32_t)(millis() - udp_expire_at) >= 0) {
+    udp_expire_at = millis() + UDP_PEER_EXPIRE_MS;
+    for (int i = discoveredDeviceCount - 1; i >= 0; i--) {
+      if (millis() - discoveredDevices[i].lastSeen < UDP_PEER_EXPIRE_MS) continue;
+      discoveredDevices[i] = discoveredDevices[discoveredDeviceCount - 1];
+      discoveredDeviceCount--;
+    }
+  }
+
   if (Udp_mode == UDP_MODE_BROADCAST) {
     const uint32_t now = millis();
     if (now - udp_last_beacon >= UDP_BEACON_MS) {
@@ -250,59 +320,95 @@ void handleUdpSync_loop() {
   }
 }
 
+// ---- HTTP -----
 void udp_send_json(Print& out) {
-  JsonDocument doc;
-  doc[F("conn")]      = udp_connected;
-  doc[F("port")]      = udpPort;
-  doc[F("mode")]      = udp_mode_str();
-  doc[F("mode_n")]    = Udp_mode;
-  doc[F("listen")]    = UDP_LOCAL_PORT;
-  const IPAddress ip  = WiFi.localIP();
   char ipbuf[16];
-  snprintf(ipbuf, sizeof(ipbuf), "%u.%u.%u.%u",
-           (unsigned)ip[0], (unsigned)ip[1], (unsigned)ip[2], (unsigned)ip[3]);
-  doc[F("ip")] = ipbuf;
-  
-  doc.shrinkToFit();
-  serializeJson(doc, out);
+  ip_to_cstr(WiFi.localIP(), ipbuf, sizeof(ipbuf));
+
+  JsonOut j(out);
+  j.obj();
+  j.u(F("conn"),   udp_connected);
+  j.u(F("port"),   udpPort);
+  j.s(F("mode"),   udp_mode_str());
+  j.u(F("mode_n"), Udp_mode);
+  j.u(F("listen"), UDP_LOCAL_PORT);
+  j.s(F("ip"),     ipbuf);
+  j.end();
 }
 
-static inline void udp_no_cache(AsyncWebServerResponse* response) {
+static void udp_send_status(AsyncWebServerRequest* request) {
+  AsyncResponseStream* response = request->beginResponseStream(F("application/json"));
   response->addHeader(F("Cache-Control"), F("no-cache, no-store, must-revalidate"));
-  response->addHeader(F("Pragma"), F("no-cache"));
-  response->addHeader(F("Expires"), F("-1"));
+  udp_send_json(*response);
+  request->send(response);
+}
+
+static void udp_send_list(AsyncWebServerRequest* request) {
+  AsyncResponseStream* response = request->beginResponseStream(F("application/json"));
+  response->addHeader(F("Cache-Control"), F("no-cache, no-store, must-revalidate"));
+
+  JsonOut j(*response);
+  j.arr();
+
+  const int count = discoveredDeviceCount;
+  for (int i = 0; i < count && i < MAX_DISCOVERED_DEVICES; i++) {
+    j.obj();
+    j.s(F("ip"), discoveredDevices[i].ip);
+
+    // "PONG|<type>|<sub_type>|<mode>"
+    char buf[64];
+    copy_cstr(buf, sizeof(buf), discoveredDevices[i].type);
+
+    char* first = strchr(buf, '|');
+    char* lastPipe = strrchr(buf, '|');
+    bool formatValid = false;
+    if (first != nullptr && lastPipe != nullptr && lastPipe != first) {
+      char* modePtr = lastPipe + 1;
+      if (strcmp(modePtr, "master") == 0 || strcmp(modePtr, "slave") == 0 ||
+          strcmp(modePtr, "standalone") == 0) {
+        *lastPipe = '\0';
+        j.s(F("type"), first + 1);
+        j.s(F("mode"), modePtr);
+        formatValid = true;
+      }
+    }
+    if (!formatValid) {
+      j.s(F("type"), buf);
+      j.s(F("mode"), "unknown");
+    }
+    j.u(F("seen"), discoveredDevices[i].lastSeen);
+    j.end();
+  }
+
+  j.end();
+  request->send(response);
+}
+
+static void udp_set_handler(AsyncWebServerRequest* request) {
+  bool changed = false;
+
+  if (request->hasArg("mode")) {
+    udp_set_mode((uint8_t)atoi(request->arg("mode").c_str()));
+    changed = true;
+  }
+  if (request->hasArg("port")) {
+    const long p = atol(request->arg("port").c_str());
+    if (p > 0 && p <= 65535) { udpPort = (uint16_t)p; changed = true; }
+  }
+  if (request->hasArg("listen")) {
+    udp_rebind_req = true;
+    changed = true;
+  }
+
+  if (changed) udp_save_settings();
+  request->send(changed ? 200 : 400, F("text/plain"), changed ? F("OK") : F("ERR"));
 }
 
 void serverOn_UDP() {
-  server.on(serverURL_UDP_list, HTTP_GET, [](AsyncWebServerRequest* request) {
-    AsyncResponseStream* response = request->beginResponseStream(F("application/json"));
-    udp_send_json(*response);
-    request->send(response);
-  });
-
-  server.on(serverURL_get_UDP, HTTP_GET, [](AsyncWebServerRequest* request) {
-    AsyncResponseStream* response = request->beginResponseStream(F("application/json"));
-    udp_send_json(*response);
-    request->send(response);
-  });
-
-  server.on(serverURL_set_UDP, HTTP_ANY, [](AsyncWebServerRequest* request) {
-    bool changed = false;
-    if (request->hasArg("mode")) {
-      udp_set_mode((uint8_t)atoi(request->arg("mode").c_str()));
-      changed = true;
-    }
-    if (request->hasArg("port")) {
-      const int p = atoi(request->arg("port").c_str());
-      if (p > 0 && p < 65536) { udpPort = (uint16_t)p; changed = true; }
-    }
-    if (request->hasArg("listen")) {
-      udp_bind();
-      changed = true;
-    }
-    if (changed) udp_save_settings();
-    request->send(changed ? 200 : 400, F("text/plain"), changed ? F("OK") : F("ERR"));
-  });
+  server.on(serverURL_UDP_list,     HTTP_GET,  udp_send_status);
+  server.on(serverURL_get_UDP,      HTTP_GET,  udp_send_status);
+  server.on(serverURL_set_UDP,      HTTP_ANY,  udp_set_handler);
+  server.on("/udp/devices",         HTTP_GET,  udp_send_list);
 
   server.on(serverURL_UDP_discover, HTTP_GET, [](AsyncWebServerRequest* request) {
     discoveredDeviceCount = 0;
@@ -310,74 +416,11 @@ void serverOn_UDP() {
     request->send(200, F("text/plain"), F("Searching started..."));
   });
 
-  server.on(serverURL_UDP_list, HTTP_GET, [](AsyncWebServerRequest* request) {
-    AsyncResponseStream* response = request->beginResponseStream(F("application/json"));
-    udp_send_json(*response);
-    request->send(response);
-  });
-
-  server.on(serverURL_get_UDP, HTTP_GET, [](AsyncWebServerRequest* request) {
-    AsyncResponseStream* response = request->beginResponseStream(F("application/json"));
-    udp_send_json(*response);
-    request->send(response);
-  });
-
-  server.on(serverURL_set_UDP, HTTP_ANY, [](AsyncWebServerRequest* request) {
-    bool changed = false;
-    if (request->hasArg("mode")) {
-      udp_set_mode((uint8_t)atoi(request->arg("mode").c_str()));
-      changed = true;
-    }
-    if (request->hasArg("port")) {
-      const int p = atoi(request->arg("port").c_str());
-      if (p > 0 && p < 65536) { udpPort = (uint16_t)p; changed = true; }
-    }
-    if (request->hasArg("listen")) {
-      udp_bind();
-      changed = true;
-    }
-    if (changed) udp_save_settings();
-    request->send(changed ? 200 : 400, F("text/plain"), changed ? F("OK") : F("ERR"));
-  });
-
-  server.on("/udp/list", HTTP_GET, [](AsyncWebServerRequest* request) {
-    AsyncResponseStream* response = request->beginResponseStream(F("application/json"));
-    JsonDocument doc;
-    JsonArray arr = doc.to<JsonArray>();
-
-    for (int i = 0; i < discoveredDeviceCount; i++) {
-      JsonObject obj = arr.add<JsonObject>();
-      obj[F("ip")] = discoveredDevices[i].ip;
-      
-      const char* lastPipe = strrchr(discoveredDevices[i].type, '|');
-      bool formatValid = false;
-      if (lastPipe != nullptr) {
-        const char* modePtr = lastPipe + 1;
-        if (strcmp(modePtr, "master") == 0 || strcmp(modePtr, "slave") == 0 || strcmp(modePtr, "standalone") == 0) {
-          obj[F("mode")] = modePtr;
-          size_t typeLen = lastPipe - discoveredDevices[i].type;
-          char typeBuf[64];
-          if (typeLen > 63) typeLen = 63;
-          strncpy(typeBuf, discoveredDevices[i].type, typeLen);
-          typeBuf[typeLen] = '\0';
-          obj[F("type")] = typeBuf;
-          formatValid = true;
-        }
-      }
-      if (!formatValid) {
-        obj[F("type")] = discoveredDevices[i].type;
-        obj[F("mode")] = F("unknown");
-      }
-    }
-    doc.shrinkToFit();
-    serializeJson(doc, *response);
-    request->send(response);
-  });
-
   server.on(serverURL_get_HTML, HTTP_GET, [](AsyncWebServerRequest* request) {
-    AsyncWebServerResponse* response = request->beginResponse_P(200, F("text/html"), udp_html_gz, udp_html_gz_len);
+    AsyncWebServerResponse* response = request->beginResponse_P(200, F("text/html"),
+                                                                udp_html_gz, udp_html_gz_len);
     response->addHeader(F("Content-Encoding"), F("gzip"));
-    udp_no_cache(response);
+    response->addHeader(F("Cache-Control"), F("no-cache, no-store, must-revalidate"));
     request->send(response);
   });
 }

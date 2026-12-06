@@ -1,4 +1,3 @@
-//Trigger saving 
 void Trigger_Save_Config() {
   triggerSaveStripConfig = true; 
 }
@@ -10,7 +9,8 @@ void Trigger_Save_State() {
 bool updateFS_strip_config = false;
 const uint8_t save_ticker_config_time = 5;
 
-#define strip_config_path "/stripconfig.json"
+#define strip_config_path     "/stripconfig.json"
+#define strip_config_tmp_path "/stripconfig.tmp"
 
 struct {
   uint16_t stripSize  = NUMLEDS;
@@ -28,34 +28,42 @@ struct {
 
 void write_strip_config_FS(void){
   updateFS_strip_config = true;
-  DEBUG_PRINTLN("Saving Strip cfg: TRUE");
 
-  JsonDocument jsonBuffer;
-
-  jsonBuffer[F("count")]    = WS2812FXStripSettings.stripSize;
-  jsonBuffer[F("rgb")]      = WS2812FXStripSettings.RGBOrder;
-  jsonBuffer[F("pin")]      = WS2812FXStripSettings.pin;
-  jsonBuffer[F("khz")]      = WS2812FXStripSettings.pixelType;
-    #ifdef ENABLE_UDP
-      jsonBuffer[F("udp_mode")] = udp_mode_str(); 
-    #endif
-  jsonBuffer[F("udp_m")]    = WS2812FXStripSettings.udpMaster;
-  jsonBuffer[F("udp_r")]    = WS2812FXStripSettings.udpReciever;
-
-  jsonBuffer.shrinkToFit();
-
-  File configFile = LittleFS.open(strip_config_path, "w");
+  File configFile = LittleFS.open(strip_config_tmp_path, "w");
   if (!configFile) {
-    DEBUG_PRINTLN("Failed to open /stripconfig.json for writing!");
+    DEBUG_PRINTLN(F("Failed to open /stripconfig.json for writing!"));
     updateFS_strip_config = false;
     return;
   }
-  
-  serializeJson(jsonBuffer, configFile);
+
+  configFile.print(F("{\"count\":"));
+  configFile.print(WS2812FXStripSettings.stripSize);
+  configFile.print(F(",\"rgb\":"));
+  configFile.print(WS2812FXStripSettings.RGBOrder);
+  configFile.print(F(",\"pin\":"));
+  configFile.print(WS2812FXStripSettings.pin);
+  configFile.print(F(",\"khz\":"));
+  configFile.print(WS2812FXStripSettings.pixelType);
+  configFile.print(F(",\"udp_mode\":\""));
+  #ifdef ENABLE_UDP
+    configFile.print(udp_mode_str());
+  #else
+    configFile.print(F("off"));
+  #endif
+  configFile.print(F("\",\"udp_m\":"));
+  configFile.print(WS2812FXStripSettings.udpMaster ? "true" : "false");
+  configFile.print(F(",\"udp_r\":"));
+  configFile.print(WS2812FXStripSettings.udpReciever ? "true" : "false");
+  const size_t written = configFile.print('}');
   configFile.close();
-  
+
+  if (written == 0 || !fs_commit(strip_config_tmp_path, strip_config_path)) {
+    DEBUG_PRINTLN(F("stripconfig.json write failed, old file kept"));
+    LittleFS.remove(strip_config_tmp_path);
+  }
+
   updateFS_strip_config = false;
-  ws.textAll("Strip cfg Saved"); 
+
 }
 
 bool read_strip_config_FS(void) {
@@ -100,6 +108,7 @@ bool read_strip_config_FS(void) {
 }
 
 void init_strip_config_path(){
+  fs_recover(strip_config_tmp_path, strip_config_path);
   if (!LittleFS.exists(strip_config_path)){
     write_strip_config_FS();
   } else {
@@ -109,6 +118,10 @@ void init_strip_config_path(){
 }
 
 void init_Strip() {
+
+  if (WS2812FXStripSettings.stripSize == 0)    WS2812FXStripSettings.stripSize = 1;
+  if (WS2812FXStripSettings.stripSize > MAX_LEDS) WS2812FXStripSettings.stripSize = MAX_LEDS;
+
   uint16_t stripSize = WS2812FXStripSettings.stripSize;
   uint8_t RGBOrder   = WS2812FXStripSettings.RGBOrder;
   uint8_t pin        = WS2812FXStripSettings.pin;
@@ -128,7 +141,18 @@ void init_Strip() {
     DEBUG_PRINTLN("pixelType NEO_KHZ800 !");
   }
 
-  if (strip) {
+  if (strip == nullptr) {
+    DEBUG_PRINTF_P("Not enough RAM for %u LEDs, using %u\n", stripSize, (unsigned)MAX_LEDS_FALLBACK);
+    strip = new WS2812FX(MAX_LEDS_FALLBACK, pin, RGBOrder + NEO_KHZ800);
+    if (strip == nullptr) {
+      DEBUG_PRINTLN(F("strip allocation failed"));
+      return;
+    }
+    stripSize = MAX_LEDS_FALLBACK;
+    WS2812FXStripSettings.stripSize = MAX_LEDS_FALLBACK;
+  }
+
+  {
     strip->init();
     strip->setBrightness(brightness);
     strip->setSpeed(convertSpeed(ws2812fx_speed));

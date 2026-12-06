@@ -56,14 +56,19 @@ static bool safe_equals(const char* a, const char* b) {
 bool session_valid(AsyncWebServerRequest* request) {
   if (request == nullptr || !request->hasHeader("Cookie")) return false;
 
-  char needle[32];
-  snprintf(needle, sizeof(needle), "esp_session=%u", (unsigned)globalSessionToken);
-
   const AsyncWebHeader* h = request->getHeader("Cookie");
   if (h == nullptr) return false;
 
-  const String& cookie = h->value();
-  if (cookie.indexOf(needle) < 0) return false;
+  char needle[40];
+  snprintf(needle, sizeof(needle), "esp_session=%u", (unsigned)globalSessionToken);
+  const size_t needle_len = strlen(needle);
+
+  const char* cookie = h->value().c_str();
+  const char* found  = strstr(cookie, needle);
+  if (found == nullptr) return false;
+
+  const char after = found[needle_len];
+  if (after != '\0' && after != ';') return false;
 
   client_loged_out = 0;
   return true;
@@ -154,6 +159,6 @@ void init_global_login() {
 
 #else
 
-void init_global_login_guard() {}
+void init_global_login() {}
 
 #endif

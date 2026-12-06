@@ -2,30 +2,32 @@
 
 // Do not request more often than 5 seconds (WiFi.scanNetworks(true) is async).
 void scanWifi(Print& output) {
-  JsonDocument doc;
-  JsonArray networks = doc.to<JsonArray>();
+  JsonOut j(output);
+  j.arr();
 
   const int n = WiFi.scanComplete();
 
-  if (n == WIFI_SCAN_RUNNING || n == WIFI_SCAN_FAILED) {
+  if (n == WIFI_SCAN_RUNNING) {
+    j.s(nullptr, "scanning");
+  }
+  else if (n == WIFI_SCAN_FAILED) {
     WiFi.scanNetworks(true);
-    networks.add(F("scanning"));
+    j.s(nullptr, "scanning");
   }
   else if (n == 0) {
-    networks.add(F("wifiNotFound"));
+    j.s(nullptr, "wifiNotFound");
     WiFi.scanDelete();
     WiFi.scanNetworks(true);
   }
   else {
-
     const int max_n = (n > (int)WIFI_SCAN_MAX) ? (int)WIFI_SCAN_MAX : n;
     uint8_t indices[WIFI_SCAN_MAX];
     for (int i = 0; i < max_n; i++) indices[i] = (uint8_t)i;
 
     for (int i = 0; i < max_n; i++) {
-      for (int j = i + 1; j < max_n; j++) {
-        if (WiFi.RSSI(indices[j]) > WiFi.RSSI(indices[i])) {
-          uint8_t t = indices[i]; indices[i] = indices[j]; indices[j] = t;
+      for (int k = i + 1; k < max_n; k++) {
+        if (WiFi.RSSI(indices[k]) > WiFi.RSSI(indices[i])) {
+          uint8_t t = indices[i]; indices[i] = indices[k]; indices[k] = t;
         }
       }
     }
@@ -36,25 +38,38 @@ void scanWifi(Print& output) {
       copy_cstr(ssid, sizeof(ssid), WiFi.SSID(idx).c_str());
       if (ssid[0] == '\0') continue;
 
-      JsonObject netObj = networks.add<JsonObject>();
-      netObj[F("rssi")]   = WiFi.RSSI(idx);
-      netObj[F("ql")]     = getRSSIasQuality((int8_t)WiFi.RSSI(idx));
-      netObj[F("ssid")]   = ssid;
-      netObj[F("bssid")]  = WiFi.BSSIDstr(idx);
-      netObj[F("ch")]     = WiFi.channel(idx);
-      netObj[F("secure")] = WiFi.encryptionType(idx);
+      const uint8_t* bssid = WiFi.BSSID(idx);
+      char bssid_str[18] = "";
+      if (bssid != nullptr) {
+        snprintf(bssid_str, sizeof(bssid_str), "%02X:%02X:%02X:%02X:%02X:%02X",
+                 bssid[0], bssid[1], bssid[2], bssid[3], bssid[4], bssid[5]);
+      }
+
+      j.obj();
+      j.i(F("rssi"),   WiFi.RSSI(idx));
+      j.i(F("ql"),     getRSSIasQuality((int8_t)WiFi.RSSI(idx)));
+      j.s(F("ssid"),   ssid);
+      j.s(F("bssid"),  bssid_str);
+      j.u(F("ch"),     WiFi.channel(idx));
+      j.u(F("secure"), (unsigned long)WiFi.encryptionType(idx));
       #if defined(ESP8266)
-        netObj[F("hidden")] = WiFi.isHidden(idx);
+        j.b(F("hidden"), WiFi.isHidden(idx));
       #else
-        netObj[F("hidden")] = false;
+        j.b(F("hidden"), false);
       #endif
+      j.end();
     }
 
     WiFi.scanDelete();
     WiFi.scanNetworks(true);
   }
 
-  serializeJson(doc, output);
+  j.end();
+}
+
+static uint8_t i2c_probe(uint8_t address) {
+  Wire.beginTransmission(address);
+  return Wire.endTransmission();
 }
 
 void scan_i2c(Print& output) {
@@ -63,25 +78,31 @@ void scan_i2c(Print& output) {
     return;
   }
 
-  JsonDocument doc;
-  JsonArray addresses = doc.to<JsonArray>();
+  JsonOut j(output);
+  j.arr();
   bool foundAny = false;
 
-  for (uint8_t address = 1; address < 127; address++) {
-    Wire.beginTransmission(address);
-    const uint8_t error = Wire.endTransmission();
+  constexpr uint32_t SCAN_BUDGET_MS = 1500;
+  const uint32_t started = millis();
+  uint8_t timeouts = 0;
 
+  for (uint8_t address = 1; address < 127; address++) {
+    if (millis() - started > SCAN_BUDGET_MS) break;
+    const uint8_t error = i2c_probe(address);
+
+    if (error == 5) { if (++timeouts >= 3) break; } else timeouts = 0;
+
+    // 0 = ACK, 4 = other error (the device is there but busy)
     if (error == 0 || error == 4) {
       char hexStr[16];
-      snprintf(hexStr, sizeof(hexStr), error == 0 ? "0x%02X" : "0x%02X_error", address);
-      addresses.add(hexStr);
+      if (error == 0) snprintf(hexStr, sizeof(hexStr), "0x%02X", address);
+      else            snprintf(hexStr, sizeof(hexStr), "0x%02X_error", address);
+      j.s(nullptr, hexStr);
       foundAny = true;
     }
-
-    delay(1);
+    delay(0);
   }
 
-  if (!foundAny) addresses.add(F("no addresses"));
-
-  serializeJson(doc, output);
+  if (!foundAny) j.s(nullptr, "no addresses");
+  j.end();
 }

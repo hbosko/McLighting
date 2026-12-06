@@ -16,23 +16,19 @@ const char* const gGradientPaletteNames[] PROGMEM = {
 
 
 void palette_json(Print& output) {
-  JsonDocument doc;
-  
-  doc["type"] = "palettes";
-  JsonArray list = doc["list"].to<JsonArray>();
+  output.print(F("{\"type\":\"palettes\",\"src\":\"g\",\"list\":["));
 
   for (uint8_t i = 0; i < gGradientPaletteCount; i++) {
-    JsonObject paletteObj = list.add<JsonObject>();
-    paletteObj["id"] = i;
-    
-    char nameBuffer[32];
-    strcpy_P(nameBuffer, (char*)pgm_read_ptr(&(gGradientPaletteNames[i])));
-    paletteObj["name"] = nameBuffer;
+    if (i) output.print(',');
+    output.print(F("{\"id\":"));
+    output.print(i);
+    output.print(F(",\"nm\":\""));
+    const char* nm = (const char*)pgm_read_ptr(&(gGradientPaletteNames[i]));
+    for (const char* q = nm; *q; q++) {
+      if (*q == '"' || *q == '\\') output.print('\\');
+      output.print(*q);
+    }
+    output.print(F("\"}"));
   }
-
-  serializeJson(doc, output);
-
-  #ifdef DEBUG
-  Serial.println(F("JSON palettes."));
-  #endif
+  output.print(F("]}"));
 }

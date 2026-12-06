@@ -1,9 +1,7 @@
-//TODO: choose default if not wifi connect--- webpage or AP_mode?
-#if include_indexHTML == 1
-  #include "index_HTML.h"
-#endif
+
 #include "notFound_HTML.h"
 #include "brd_settings_HTML.h"
+#include "palette_editor_HTML.h"
 
 // Adds the no-cache headers the pages need (3 lines instead of 9 per handler).
 static inline void no_cache(AsyncWebServerResponse* response) {
@@ -19,116 +17,10 @@ static inline void send_gz_page(AsyncWebServerRequest* request, const uint8_t* d
   request->send(response);
 }
 
-void custom_webserver_path(){
+void custom_webserver_path() {
   #ifdef ENABLE_UDP
     serverOn_UDP();
   #endif
-
-  server.on(serverURL_getModes, HTTP_GET, [](AsyncWebServerRequest * request) {
-    AsyncResponseStream *response = request->beginResponseStream("application/json");
-    //palette_json(*response); //FASTLED
-    listModesJSON(*response); //ws2812
-    request->send(response);
-  });
-    
-    //save strip settings
-  server.on(serverURL_strip_state, HTTP_POST, handle_strip_state);
-
-  server.on(serverURL_edit_palettes, HTTP_GET, [](AsyncWebServerRequest* request) {
-    //remember_client(Settings_client, request);
-    send_gz_page(request, palette_editor_html_gz, palette_editor_html_gz_len);
-  });
-
-    server_builtin_palettes();
-    handler_save_palettes();
-
-  /* // websockets faster, this stable... someday... 
-  // TODO: if AP mode, dont use WS... will fill buffer.
-
-    server.on("/set_brightness", HTTP_GET, [](AsyncWebServerRequest * request) {
-      if (request->hasParam("v")) {
-        int val = request->getParam("v")->value().toInt();
-        
-        if (val >= 0 && val <= 255) {
-          brightness = val;
-          
-          if (strip) {
-            strip->setBrightness(brightness);
-            strip->trigger();
-          }
-
-            save_strip_state_ticker.detach();
-            save_strip_state_ticker.once(save_ticker_state_time, Trigger_Save_State);
-        }
-      }
-
-      request->send(200, "application/json", "{\"status\":\"success\"}");
-    });
-
-    server.on("/get_brightness", HTTP_GET, [](AsyncWebServerRequest * request) {
-      char buf[4];
-      snprintf(buf, sizeof(buf), "%d", (int)(brightness / 2.55));
-      request->send(200, "text/plain", buf);
-      
-          save_strip_state_ticker.detach();
-          save_strip_state_ticker.once(save_ticker_state_time, Trigger_Save_State);
-
-      #ifdef DEBUG
-        DEBUG_PRINTLN("/get_brightness: ");
-        DEBUG_PRINTLN(buf);
-      #endif
-    });
-
-    server.on("/set_speed", HTTP_POST, [](AsyncWebServerRequest * request) {
-      if (request->hasParam("d", true)) {
-        int speedVal = request->getParam("d", true)->value().toInt();
-        ws2812fx_speed = constrain(speedVal, 0, 255);
-        
-        if (strip) {
-          strip->setSpeed(convertSpeed(ws2812fx_speed));
-          strip->trigger();
-        }
-
-        #ifdef DEBUG
-          DEBUG_PRINT("ws2812fx_speed set to: ");
-          DEBUG_PRINTLN(ws2812fx_speed);
-        #endif
-
-          save_strip_state_ticker.detach();
-          save_strip_state_ticker.once(save_ticker_state_time, Trigger_Save_State);
-      }
-      request->send(200, "text/plain", "OK");
-    });
-
-    server.on("/get_speed", HTTP_GET, [](AsyncWebServerRequest * request) {
-      char buf[4];
-      snprintf(buf, sizeof(buf), "%d", ws2812fx_speed);
-      request->send(200, "text/plain", buf);
-      
-      #ifdef DEBUG
-        DEBUG_PRINTLN("/get_speed: ");
-        DEBUG_PRINTLN(buf);
-      #endif
-    });
-
-    server.on("/get_switch", HTTP_GET, [](AsyncWebServerRequest * request) {
-      request->send(200, "text/plain", (Mode == OFF) ? "0" : "1");
-    });
-
-    server.on("/get_color", HTTP_GET, [](AsyncWebServerRequest * request) {
-      char rgbcolor[8]; 
-      snprintf(rgbcolor, sizeof(rgbcolor), "%02X%02X%02X", main_color.red, main_color.green, main_color.blue);
-      request->send(200, "text/plain", rgbcolor);
-      
-          save_strip_state_ticker.detach();
-          save_strip_state_ticker.once(save_ticker_state_time, Trigger_Save_State);
-      #ifdef DEBUG
-        DEBUG_PRINTLN("/get_color: ");
-        DEBUG_PRINTLN(rgbcolor);
-      #endif
-    });
-  */
-
 }
 
 static void send_index_page(AsyncWebServerRequest* request) {
@@ -151,24 +43,33 @@ static void send_index_page(AsyncWebServerRequest* request) {
 
   AsyncResponseStream* response = request->beginResponseStream(F("text/html"));
   no_cache(response);
-  Send_AP_html(response); // WIFIMANAGER or
+  Send_AP_html(response);
   request->send(response);
 }
 
 void init_WEB_server() {
   HTTP_enabled = 1;
 
+
   server.on(wifiPath, HTTP_ANY, [](AsyncWebServerRequest* request) { request->send(404); });
   server.on(esp_settings_path, HTTP_ANY, [](AsyncWebServerRequest* request) { request->send(404); });
-
+  server.on("/wifi.json.tmp", HTTP_ANY, [](AsyncWebServerRequest* request) { request->send(404); });
+  server.on("/esp.json.tmp", HTTP_ANY, [](AsyncWebServerRequest* request) { request->send(404); });
 
   #if include_indexHTML == 1
-
     server.on("/", HTTP_GET, [](AsyncWebServerRequest* request) {
       remember_client(HTTP_client, request);
-      send_gz_page(request, index_html_gz, index_html_gz_len); //MAIN index page
-    });
 
+      // First boot / no router: the WiFi form is the only useful page.
+      if (apActive) {
+        AsyncResponseStream* response = request->beginResponseStream(F("text/html"));
+        no_cache(response);
+        Send_AP_html(response);
+        request->send(response);
+        return;
+      }
+      send_gz_page(request, index_html_gz, index_html_gz_len);
+    });
   #else
     server.on("/", HTTP_GET, [](AsyncWebServerRequest* request) {
       remember_client(HTTP_client, request);
@@ -194,6 +95,7 @@ void init_WEB_server() {
   // board settings
   server.on(serverURL_BRD_sett_json, HTTP_GET, [](AsyncWebServerRequest* request) {
     AsyncResponseStream* response = request->beginResponseStream(F("application/json"));
+    no_cache(response);
     brd_json(*response);
     request->send(response);
   });
@@ -208,17 +110,76 @@ void init_WEB_server() {
   // scanners
   server.on(serverURL_scan_wifi, HTTP_GET, [](AsyncWebServerRequest* request) {
     AsyncResponseStream* response = request->beginResponseStream(F("application/json"));
+    no_cache(response);
     scanWifi(*response);
     request->send(response);
   });
 
   server.on(serverURL_scan_i2c, HTTP_GET, [](AsyncWebServerRequest* request) {
     AsyncResponseStream* response = request->beginResponseStream(F("application/json"));
+    no_cache(response);
     scan_i2c(*response);
     request->send(response);
   });
 
   custom_webserver_path();
+
+  server.on(serverURL_getModes, HTTP_GET, [](AsyncWebServerRequest* request) {
+    AsyncResponseStream* response = request->beginResponseStream(F("application/json"));
+    no_cache(response);
+    listModesJSON(*response);
+    request->send(response);
+  });
+
+  server.on(serverURL_list_status, HTTP_GET, [](AsyncWebServerRequest* request) {
+    AsyncResponseStream* response = request->beginResponseStream(F("application/json"));
+    no_cache(response);
+    strip_status_json(*response);
+    request->send(response);
+  });
+
+  server.on("/stripstate.json", HTTP_GET, [](AsyncWebServerRequest* request) {
+    AsyncResponseStream* response = request->beginResponseStream(F("application/json"));
+    no_cache(response);
+    strip_status_json(*response);
+    request->send(response);
+  });
+
+  server.on(serverURL_strip_state, HTTP_POST, handle_strip_state);
+
+  server.on(serverURL_get_builtin_palettes, HTTP_GET, [](AsyncWebServerRequest* request) {
+    AsyncResponseStream* response = request->beginResponseStream(F("application/json"));
+    no_cache(response);
+    palettes_builtin_json(*response);
+    request->send(response);
+  });
+
+  server.on(serverURL_get_custom_palettes, HTTP_GET, [](AsyncWebServerRequest* request) {
+    AsyncResponseStream* response = request->beginResponseStream(F("application/json"));
+    no_cache(response);
+    palettes_custom_json(*response);
+    request->send(response);
+  });
+
+  server.on(serverURL_save_palettes, HTTP_POST,
+    [](AsyncWebServerRequest* request) { save_palettes_request(request); },
+    [](AsyncWebServerRequest* request, const String& filename, size_t index, uint8_t* data, size_t len, bool final) {},
+    [](AsyncWebServerRequest* request, uint8_t* data, size_t len, size_t index, size_t total) {
+      collect_palettes_body(request, data, len, index, total);
+    });
+
+  server.on(serverURL_edit_palettes, HTTP_GET, [](AsyncWebServerRequest* request) {
+    send_gz_page(request, palette_editor_html_gz, palette_editor_html_gz_len);
+  });
+
+  server.on("/strip", HTTP_GET, [](AsyncWebServerRequest* request) {
+    remember_client(HTTP_client, request);
+    #if include_indexHTML == 1
+      send_gz_page(request, index_html_gz, index_html_gz_len);
+    #else
+      send_index_page(request);
+    #endif
+  });
 
   server.serveStatic("/", LittleFS, "/");
 
@@ -234,21 +195,19 @@ void init_WEB_server() {
       return;
     }
 
-    AsyncWebServerResponse* response = request->beginResponse_P(404, F("text/html"), notFound_html_gz, notFound_html_gz_len);
+    AsyncWebServerResponse* response = request->beginResponse_P(404, F("text/html"),
+                                                               notFound_html_gz, notFound_html_gz_len);
     response->addHeader(F("Content-Encoding"), F("gzip"));
     no_cache(response);
     request->send(response);
 
-    DEBUG_PRINTF_P("404 [%s] %s%s\n", NotFound_client, request->host().c_str(), request->url().c_str());
+    DEBUG_PRINTF_P("404 [%s] %s\n", NotFound_client, request->url().c_str());
   });
 
-  server.begin();
-  DEBUG_PRINTLN(F("WEB server started."));
+  // server.begin() is called by setup(), after every handler is in place.
 }
 
-
 void WIFIMANAGER_server_path() {
-
   initAP_path();
 
   server.on(serverURL_edit_ap, HTTP_ANY, [](AsyncWebServerRequest* request) {

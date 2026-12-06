@@ -102,14 +102,17 @@ void initAP_path() {
     char seen[WIFI_SCAN_MAX][33];
     uint8_t seen_n = 0;
 
-    char line[112];
     for (int i = 0; i < max_n; i++) {
       const uint8_t idx = indices[i];
       const int ql = getRSSIasQuality((int8_t)WiFi.RSSI(idx));
 
       char ssid_p[33];
-      copy_cstr(ssid_p, sizeof(ssid_p), WiFi.SSID(idx).c_str());
+      {
+        const String ssid_tmp = WiFi.SSID(idx);
+        copy_cstr(ssid_p, sizeof(ssid_p), ssid_tmp.c_str());
+      }
       if (ssid_p[0] == '\0') continue;
+      if (!safe_text(ssid_p)) continue;
 
       // duplicate SSID 
       bool dup = false;
@@ -119,12 +122,11 @@ void initAP_path() {
       if (dup) continue;
       if (seen_n < WIFI_SCAN_MAX) copy_cstr(seen[seen_n++], sizeof(seen[0]), ssid_p);
 
-      char safe[sizeof(ssid_p) * 6];
-      html_escape(ssid_p, safe, sizeof(safe));
-      snprintf(line, sizeof(line),
-               "<a href='#' class='link' onclick=\"c(this);return false\">&#128246; <span>%s</span> (%d%%)</a>",
-               safe, ql);
-      response->print(line);
+      response->print(F("<a href='#' class='link' onclick=\"c(this);return false\">&#128246; <span>"));
+      print_escaped(response, ssid_p);
+      response->print(F("</span> ("));
+      response->print(ql);
+      response->print(F("%)</a>"));
     }
 
     request->send(response);
@@ -171,7 +173,9 @@ void connectToWifi() {
     WIFI_connected = 1;
     AP_count       = 0;
     apActive       = false;
-    DEBUG_PRINTF_P("WiFi connected, IP: %s\n", WiFi.localIP().toString().c_str());
+    char ipbuf[16];
+    ip_to_cstr(WiFi.localIP(), ipbuf, sizeof(ipbuf));
+    DEBUG_PRINTF_P("WiFi connected, IP: %s\n", ipbuf);
   }
 
   void WiFiStationDisconnected(WiFiEvent_t event, WiFiEventInfo_t info) {
@@ -227,18 +231,17 @@ void init_CUSTOM_WIFI() {
     WiFi.setHostname(device_name);
   #endif
 
-  #ifdef ENABLE_OTA
-    init_OTA(device_name);
-  #endif
+
+  connectToWifi();
+
   #ifdef ENABLE_MDNS
     init_MDNS(device_name);
   #endif
 
-  connectToWifi();
 }
 
 void loop_CUSTOM_WIFI() {
-  dnsServer.processNextRequest();
+  if (apActive) dnsServer.processNextRequest();
 
   if (wifi_connecting) {
     if (WiFi.status() == WL_CONNECTED) {
@@ -283,7 +286,9 @@ void loop_CUSTOM_WIFI() {
       #endif
 
       if (lastTryInAp == 0) lastTryInAp = millis();
-      if (!wifi_connecting && (millis() - lastTryInAp >= RECONNECT_INTERVAL)) {
+
+      const bool have_creds = (WMconfig.WMssid[0] != '\0') && (strcmp(WMconfig.WMssid, hardCode_SSID) != 0);
+      if (!wifi_connecting && have_creds && (millis() - lastTryInAp >= RECONNECT_INTERVAL)) {
         lastTryInAp = millis();
         DEBUG_PRINTLN(F("[AP] retrying router..."));
         WiFi.begin(WMconfig.WMssid, WMconfig.WMpass);
@@ -296,9 +301,10 @@ void loop_CUSTOM_WIFI() {
   }
 }
 
-
 void handle_wm_cmd(AsyncWebServerRequest* request) {
-  const char* reply = "BAD PASSWORD";
+
+  const char* reply = "ERR: unknown command";
+  bool acted = false;
 
   const int params = request->params();
   for (int i = 0; i < params; i++) {
@@ -307,30 +313,34 @@ void handle_wm_cmd(AsyncWebServerRequest* request) {
 
     if (strcmp(p->name().c_str(), "rbt") == 0) {
       if (strcmp(p->value().c_str(), "1") == 0) {
-        notifyClients(notify_evt, notify_OK);
+        publish_WS(notify_OK);
         reply      = "OK - Rebooting...";
         esp_reboot = true;
+        acted      = true;
       } else {
-        notifyClients(notify_evt, notify_FAILED);
+        publish_WS(notify_FAILED);
       }
     }
     else if (strcmp(p->name().c_str(), "wm") == 0) {
       if (strcmp(p->value().c_str(), "1") == 0) {
-        notifyClients(notify_evt, "Reboot and switch to AP mode");
+        publish_WS("Reboot and switch to AP mode");
         reply      = "OK - Switching to AP mode...";
         deleteFile(wifiPath);
+
+        WMconfig.WMssid[0] = '\0';
+        WMconfig.WMpass[0] = '\0';
         esp_reboot = true;
+        acted      = true;
       } else {
-        notifyClients(notify_evt, notify_FAILED);
+        publish_WS(notify_FAILED);
       }
     }
   }
 
-  AsyncWebServerResponse* response = request->beginResponse(200, F("text/plain"), reply);
+  AsyncWebServerResponse* response = request->beginResponse(acted ? 200 : 400, F("text/plain"), reply);
   response->addHeader(F("Access-Control-Allow-Origin"), "*");
   request->send(response);
 }
-
 
 void handle_wifisave(AsyncWebServerRequest* request) {
 
@@ -427,6 +437,18 @@ void handle_wifisave(AsyncWebServerRequest* request) {
   request->send(response);
 
   esp_reboot = true;
+}
+
+static bool safe_text(const char* s) {
+  if (s == nullptr) return false;
+  for (size_t i = 0; s[i] != '\0'; i++) {
+    const uint8_t c = (uint8_t)s[i];
+    if (c >= 0x20 && c < 0x7F) continue;
+    if (c >= 0xC2 && c <= 0xF4) continue;
+    if (c >= 0x80 && c <= 0xBF) continue;
+    return false;
+  }
+  return true;
 }
 
 static void print_escaped(AsyncResponseStream* r, const char* s) {
@@ -586,7 +608,11 @@ void Send_AP_html(AsyncResponseStream *response) {
 
 
 bool write_Wifi_to_FS(const char* path) {
-  File file = LittleFS.open(path, "w");
+
+  char tmp[24];
+  if (!fs_tmp_path(path, tmp, sizeof(tmp))) return false;
+
+  File file = LittleFS.open(tmp, "w");
   if (!file) {
     DEBUG_PRINTLN(F("wifi.json: open for write failed"));
     return false;
@@ -604,15 +630,15 @@ bool write_Wifi_to_FS(const char* path) {
     doc[mqqtPrefixParam] = WMconfig.WMmqttPrefix;
   #endif
 
-  doc.shrinkToFit();
-
-  const size_t written = serializeJson(doc, file);
+  const size_t expected = measureJson(doc);
+  const size_t written  = serializeJson(doc, file);
   file.flush();
   file.close();
   DEBUG_PRINTF_P("wifi.json written: %u B\n", (unsigned)written);
 
-  if (written == 0) {
-    DEBUG_PRINTLN(F("wifi.json: nothing written"));
+  if (written == 0 || written != expected || !fs_commit(tmp, path)) {
+    DEBUG_PRINTLN(F("wifi.json: write failed, old file kept"));
+    LittleFS.remove(tmp);
     return false;
   }
 
@@ -620,7 +646,7 @@ bool write_Wifi_to_FS(const char* path) {
     esp_reboot = true;
   } else {
     manual_reboot_req = true;
-    notifyClients(notify_evt, notify_SAVED);
+    publish_WS(notify_SAVED);
   }
   return true;
 }

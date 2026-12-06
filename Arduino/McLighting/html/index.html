@@ -273,7 +273,7 @@ canvas { display: block; width: 333px !important; height: 333px !important; bord
     </div>
 
     <div class="sub_mod_box">
-      <button class="green btn_link mdl" onclick="prikaziHtml('/esp/fw', 'Firmware Settings')">Firmware update</button>
+      <button class="green btn_link mdl" onclick="window.location.href='/esp/fw'">Firmware update</button>
     </div>
 
     <div class="sub_mod_box">
@@ -697,7 +697,10 @@ function initWebSocket() {
   websock.onclose = function() { console.log("WS out, retry 2 sec..."); WS_id.classList.remove('yellow'); WS_id.classList.add('red'); setTimeout(initWebSocket, 2000); };
 
   websock.onmessage = function(e) {
-    var edata = e.data;
+    var edata = String(e.data || "");
+    // Firmware frames are "topic\n{json}" (notifyClients); the strip state is bare JSON.
+    var nl = edata.indexOf("\n");
+    if (nl > 0 && nl < 32 && edata.charAt(0) !== "{") edata = edata.slice(nl + 1);
     console.log('WebSocket DATA: ' + edata);
     ws_waiting = 0;
     
@@ -842,9 +845,9 @@ function renderDynamicPaletteButtons(paletteList, type) {
 function reboot() {
   var rbt = confirm("Reboot module?");
   if (rbt == true) {
-    notify_Clients("ESP", 'reboot');
+    notify_Clients("ESP", 'rbt');
   } else {
-    notify_Clients("ESP", 'Reboot ABORT!');
+    notify_Clients("ESP", 'rbt0');
   }
 }
 

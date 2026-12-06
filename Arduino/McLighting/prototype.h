@@ -1,10 +1,10 @@
 #pragma once
-// --------- library.h
+
+// ---------------------------------------------------------------- helpers.h
 void  initCleanBoardName();
 void  init_ChipID();
 void  init_esp_settings();
 
-// --------- helpers.h
 #if defined(ESP32)
 const char* getResetReason_esp32();
 #endif
@@ -14,11 +14,13 @@ void   formatBytesToString(size_t bytes, char* out, size_t out_len);
 void   getUptime(char* out, size_t out_len);
 void   deleteFile(const char* path);
 void   html_escape(const char* in, char* out, size_t out_len);
+void   ip_to_cstr(const IPAddress& ip, char* out, size_t out_len);
 
-// ------- ESP_reboot
+// -------------------------------------------------------------- ESP_reboot
 void esp_reboot_timer();
+void heap_guard();
 
-// ----- WManagerCustom
+// ------------------------------------------------------------ WManagerCustom
 void startSoftAccessPoint(const char* ap_ssid, const char* ap_pass, const IPAddress& ip, const IPAddress& gw);
 void initAP_path();
 void connectToWifi();
@@ -38,10 +40,9 @@ void WiFiGotIP(WiFiEvent_t event, WiFiEventInfo_t info);
 void WiFiStationDisconnected(WiFiEvent_t event, WiFiEventInfo_t info);
 #endif
 
-// ---- global_login
-void init_global_login_guard();
-#ifdef PASSWD_PROTECTED
+// ----------------------------------------------------------- global_login
 void init_global_login();
+#ifdef PASSWD_PROTECTED
 void makeToken();
 void tokenTimeOut();
 bool session_valid(AsyncWebServerRequest* request);
@@ -49,29 +50,30 @@ String loginProcessor(const String& var);
 String loginErrorProcessor(const String& var);
 #endif
 
-// - SVC_AsyncWebServer
+// -------------------------------------------------------- SVC_AsyncWebServer
 void init_WEB_server();
 void WIFIMANAGER_server_path();
 void custom_webserver_path();
 
-// ------ SVC_MQTT
+// ------------------------------------------------------------- SVC_MQTT
 #ifdef ENABLE_MQTT
 void   init_MQTT_async();
 void   connectToMqtt();
 void   MQTT_LOOP();
-void   publishMqtt(const char* topic, const char* msg, size_t len = 0);
+void   publish_Mqtt(const char* topic, const char* msg, size_t len = 0);
 void   subscribeMqtt(const char* topic);
+void   mqtt_publish_ESP_info(const char* topic);
 bool   mqtt_buildTopic(char* out, size_t out_len, const char* topic);
 void   onMqttConnect(bool sessionPresent);
 void   onMqttDisconnect(AsyncMqttClientDisconnectReason reason);
 void   onMqttPublish(uint16_t packetId);
 void   onMqttSubscribe(uint16_t packetId, uint8_t qos);
 void   onMqttUnsubscribe(uint16_t packetId);
-void   onMqttMessage(const char* topic, char* payload, AsyncMqttClientMessageProperties properties, size_t len, size_t index, size_t total);
-
+void   onMqttMessage(const char* topic, char* payload, AsyncMqttClientMessageProperties properties,
+                     size_t len, size_t index, size_t total);
 #endif
 
-// ------ SVC_OTA
+// ------------------------------------------------------------- SVC_OTA
 #ifdef ENABLE_OTA
 void init_OTA(const char* ota_name);
 #endif
@@ -79,32 +81,39 @@ void init_OTA(const char* ota_name);
 void init_MDNS(const char* md_name);
 #endif
 void loop_MDNS();
+void services_poll();
 
-// ------ SVC_FS_editor
+// ------------------------------------------------------------- SVC_FS_editor
 #ifdef ENABLE_FS_Editor
 void init_FS_editor();
 #endif
 
-// ------ SVC_Scanner
+// ------------------------------------------------------------- SVC_Scanner
 void scanWifi(Print& output);
 void scan_i2c(Print& output);
 
-// ------ SVC_Websockets
+// ------------------------------------------------------------- SVC_Websockets
 #ifdef ENABLE_webSockets
 void init_webSockets();
-void wsEvent(AsyncWebSocket* server, AsyncWebSocketClient* client, AwsEventType type, void* arg, uint8_t* data, size_t len);
+void wsEvent(AsyncWebSocket* server, AsyncWebSocketClient* client, AwsEventType type,
+             void* arg, uint8_t* data, size_t len);
 #endif
 
-// ------ Notify / clients
-void notifyClients(const char* topic, const char* msg);
+// ------------------------------------------------------------- checkpayload
+void CheckPayload(const char* payload, size_t len);
+
+// ------------------------------------------------------------- Notify / clients
+void publish_WS(const char* msg);
+void mqtt_publish_STRIP_state(bool force);
+void ws_publish_info();
 void client_state();
 
-// ------ JSON / info
+// ------------------------------------------------------------- JSON / info
 uint8_t heapFragmentation();
 void    ESPinfo(Print& output);
 size_t  ESPinfo_json(char* out, size_t out_len);   // no String, no heap
 
-// ------ firmwareUpdater
+// ------------------------------------------------------------- firmwareUpdater
 void init_firmwareUpdater();
 void update_started();
 void update_finished();
@@ -113,7 +122,7 @@ void update_error(int err);
 void update_failed(const char* err);
 bool fw_update(uint8_t state, const char* msg, char* out, size_t out_len);
 
-// ------ firmwareUpdaterHTTP
+// ------------------------------------------------------------- firmwareUpdaterHTTP
 #ifdef FIRMWARE_UPDATE
 void httpUpdate_init();
 void httpUpdate_loop();
@@ -121,18 +130,36 @@ void CheckPayload_fw(const char* payload, size_t len);
 void do_fw_upgrade(const char* server_file, bool deleteFS);
 #endif
 
-// ------ brd_settings
+// ------------------------------------------------------------- brd_settings
 const char* MODULE_TYPE(uint8_t id);
 const char* MODULE_sub_TYPE(uint8_t id);
 void        brd_json(Print& output);
 void        init_MODULE_pins();
 void        handle_esp_settings_save(AsyncWebServerRequest* request);
 void        write_esp_settings(const char* path);
-void        serialize_esp_settings(Print& output);
+size_t      serialize_esp_settings(Print& output);
 void        serialize_esp_settings_to_path(const char* path);
 void        read_esp_settings(const char* path);
 
-// ------ MOD_esp_pin
+// ------------------------------------------------------------- UDP (UDP_cs.ino)
+#ifdef ENABLE_UDP
+void        udp_cs_init();
+void        udp_load_settings();
+void        udp_set_mode(uint8_t mode);
+void        handleUdpSync_loop();
+void        serverOn_UDP();
+void        udp_send_json(Print& out);
+bool        udp_is_connected();
+uint16_t    udp_get_port();
+const char* udp_mode_str();
+uint8_t     udp_get_mode();
+void        addDeviceToList(const char* ip, const char* typeData);
+void        sendUdpUnicastToGroup(const char* payload, size_t len);
+void        discoverSameModules();
+void        udp_handle_packet(const char* packet, size_t len, const IPAddress& from, uint16_t from_port);
+#endif
+
+// ------------------------------------------------------------- MOD_esp_pin
 #ifdef ENABLE_BLINK
 void init_ESP_PIN();
 
@@ -142,32 +169,28 @@ void run_ESP_Blink();
 void ESP_Blink_Engine(uint8_t fpin, unsigned int OnTime, unsigned int OffTime, bool isPause);
 #endif
 
+// ------------------------------------------------------------- strip
 bool  write_strip_state_FS();
 bool  read_strip_state_FS();
-void  CheckPayload(const char* payload, size_t len);
-
-void  init_palette_custom_json();
+void  init_strip_state_path();
+void  write_strip_config_FS();
+bool  read_strip_config_FS();
+void  init_strip_config_path();
+void  init_Strip();
+void  Trigger_Save_Config();
+void  Trigger_Save_State();
+void  TriggerStripSave_loop();
 void  strip_service_loop();
+bool  handle_strip_payload(const char* payload, size_t len);
+void  CheckPayload(const char* payload, size_t len);
 void  handle_strip_state(AsyncWebServerRequest* request);
-void  server_builtin_palettes();
-void  handler_save_palettes();
+void  listModesJSON(Print& output);
+void  strip_status_json(Print& output);
+void  init_palette_custom_json();
 void  palettes_builtin_json(Print& output);
-
-
-// ------ UDP (UDP_cs.h)
-#ifdef ENABLE_UDP
-void     udp_cs_init();
-void     udp_load_settings();
-void     udp_set_mode(uint8_t mode);
-void     handleUdpSync_loop();
-void     serverOn_UDP();
-void     udp_send_json(Print& out);
-bool     udp_is_connected();
-uint16_t udp_get_port();
-const char* udp_mode_str();
-uint8_t  udp_get_mode();
-void     addDeviceToList(const char* ip, const char* typeData);
-void     sendUdpUnicastToGroup(const char* payload, size_t len);
-void     discoverSameModules();
-void     udp_handle_packet(const char* packet, size_t len, const IPAddress& from, uint16_t from_port);
+void  palettes_custom_json(Print& output);
+void  save_palettes_request(AsyncWebServerRequest* request);
+void  collect_palettes_body(AsyncWebServerRequest* request, uint8_t* data, size_t len, size_t index, size_t total);
+#ifdef ENABLE_webSockets
+void  send_strip_state_ws(AsyncWebSocketClient* client);
 #endif
