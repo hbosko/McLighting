@@ -22,15 +22,12 @@ void ESPinfo(Print& output) {
   uint8_t mac_raw[6] = {0};
   WiFi.macAddress(mac_raw);
   char mac[18];
-  snprintf(mac, sizeof(mac), "%02X:%02X:%02X:%02X:%02X:%02X",
-           mac_raw[0], mac_raw[1], mac_raw[2], mac_raw[3], mac_raw[4], mac_raw[5]);
+  snprintf(mac, sizeof(mac), "%02X:%02X:%02X:%02X:%02X:%02X", mac_raw[0], mac_raw[1], mac_raw[2], mac_raw[3], mac_raw[4], mac_raw[5]);
 
   char up_buf[16];
-  char ram_buf[16];
   char flash_buf[16];
   getUptime(up_buf, sizeof(up_buf));
   const uint32_t free_heap = ESP.getFreeHeap();
-  formatBytesToString(free_heap, ram_buf, sizeof(ram_buf));
   #if defined(ESP8266)
     formatBytesToString(ESP.getFlashChipRealSize(), flash_buf, sizeof(flash_buf));
   #else
@@ -54,7 +51,6 @@ void ESPinfo(Print& output) {
   j.u(F("mhz"),       ESP.getCpuFreqMHz());
   j.s(F("up"),        up_buf);
   j.f(F("ram_free"),  formatBytesToFloat(free_heap));
-  j.s(F("ram_free_str"), ram_buf);
   j.s(F("flash"),     flash_buf);
   j.s(F("json"),      ARDUINOJSON_VERSION);
   j.u(F("heap_frag"), heapFragmentation());
@@ -126,4 +122,13 @@ size_t ESPinfo_json(char* out, size_t out_len) {
   ESPinfo(sink);
   out[sink.len] = '\0';
   return sink.overflow ? 0 : sink.len;
+}
+
+
+uint32_t heap_max_block() {
+#if defined(ESP8266)
+  return ESP.getMaxFreeBlockSize();
+#else
+  return ESP.getMaxAllocHeap();
+#endif
 }

@@ -1,50 +1,63 @@
+#pragma once
 
-#define LED_PIN 2
-#define NUMLEDS 100
-
-#ifndef MAX_LEDS
-  #define MAX_LEDS 1500
+#ifndef LED_PIN
+  #define LED_PIN 2
 #endif
-#ifndef MAX_LEDS_FALLBACK
-  #define MAX_LEDS_FALLBACK 300
+#ifndef NUMLEDS
+  #define NUMLEDS 100 
 #endif
-#define LED_KHZ_TYPE 1   // 1 = 800kHz (WS2812B), 2 = 400kHz (WS2811)
 
-int ws2812fx_mode   = 40;
-int ws2812fx_speed  = 156;
-int brightness      = 196;
+#ifndef LED_KHZ_TYPE
+  #define LED_KHZ_TYPE 2
+#endif
 
-#define ENABLE_LEGACY_ANIMATIONS
+#if defined(ESP8266)
+  constexpr uint16_t STRIP_MAX_LEDS = 1000;   // 3 KB of pixel buffer; 8266 has ~40 KB heap
+#else
+  constexpr uint16_t STRIP_MAX_LEDS = 2000;
+#endif
+
 #define CUSTOM_WS2812FX_ANIMATIONS
 
-bool reverseMode  = false;
-bool skipFirstLed = false;   
+uint8_t ws2812fx_mode  = 40;
+uint8_t ws2812fx_speed = 156;   // 0..255 UI scale, see convertSpeed()
+uint8_t brightness     = 196;
 
-uint32_t autoParams[4][4] = {
-  {0xff0000, 200,  1,  5000},
-  {0x00ff00, 200,  3, 10000},
-  {0x0000ff, 200, 14,  5000},
-  {0x0000ff, 200, 45, 15000}
-};
+struct LEDState { uint8_t red, green, blue; };
+LEDState main_color = { 64, 254, 128 };
 
-#ifdef ENABLE_LEGACY_ANIMATIONS
-  enum MODE { SET_MODE, HOLD, OFF, SETCOLOR, SETSPEED, BRIGHTNESS, WIPE, RAINBOW, RAINBOWCYCLE, THEATERCHASE, TWINKLERANDOM, THEATERCHASERAINBOW, TV, CUSTOM };
-  MODE Mode = RAINBOW;
-  bool exit_func = false;
+uint8_t paletteIdx            = 4;
+bool    isCustomPaletteActive = false;  // a palette (built-in OR custom) drives the colours
+bool    paletteIsCustom       = false;  // paletteIdx indexes the custom table, not the built-in one
+
+volatile bool strip_req_mode      = false;   // ws2812fx_mode changed
+volatile bool strip_req_color     = false;   // main_color / palette changed
+volatile bool strip_req_speed     = false;
+volatile bool strip_req_bright    = false;
+volatile bool strip_req_on        = false;   // leave "off" / start the effect engine
+volatile bool strip_req_off       = false;
+volatile bool strip_req_rebuild   = false;   // strip size / pin / order / type changed
+volatile bool strip_req_show      = false;   // pixels painted by hand, push them out
+
+volatile bool strip_paint_mode    = false;
+
+#if defined(ESP32)
+  SemaphoreHandle_t strip_mutex = nullptr;
+  #define STRIP_LOCK()   do { if (strip_mutex != nullptr) xSemaphoreTake(strip_mutex, portMAX_DELAY); } while (0)
+  #define STRIP_UNLOCK() do { if (strip_mutex != nullptr) xSemaphoreGive(strip_mutex); } while (0)
 #else
-  enum MODE { SET_MODE, HOLD, OFF, SETCOLOR, SETSPEED, BRIGHTNESS, CUSTOM };
-  MODE Mode = SET_MODE;        
+  #define STRIP_LOCK()   do {} while (0)
+  #define STRIP_UNLOCK() do {} while (0)
 #endif
 
-MODE prevmode = Mode;
+constexpr uint32_t STRIP_SAVE_DELAY_MS = 5000;
+volatile uint32_t  strip_state_save_at  = 0;
+volatile uint32_t  strip_config_save_at = 0;
 
-struct ledstate
-{
-  uint8_t red;
-  uint8_t green;
-  uint8_t blue;
+struct StripSettings_t {
+  uint16_t stripSize = NUMLEDS;
+  uint8_t  RGBOrder  = NEO_GRB;
+  uint8_t  pin       = LED_PIN;
+  uint8_t  pixelType = LED_KHZ_TYPE;
 };
-
-typedef struct ledstate LEDState;
-
-LEDState main_color = { 64, 254, 128 };
+StripSettings_t StripSettings;

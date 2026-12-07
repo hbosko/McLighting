@@ -15,8 +15,6 @@ DiscoveredDevice discoveredDevices[MAX_DISCOVERED_DEVICES];
 int      discoveredDeviceCount = 0;
 UdpSettings_t UdpSettings;
 
-constexpr uint32_t UDP_PEER_EXPIRE_MS = 600000UL;   // 10 min
-
 const char* udp_mode_str() {
   switch (Udp_mode) {
     case UDP_MODE_OFF:       return "off";
@@ -49,7 +47,6 @@ static void udp_bind() {
 }
 
 void udp_cs_init() {
-  udp_load_settings();
   udp_last_ip = WiFi.localIP();
   udp_bind();
 }
@@ -100,16 +97,7 @@ void addDeviceToList(const char* ip, const char* typeData) {
       return;
     }
   }
-  if (discoveredDeviceCount >= MAX_DISCOVERED_DEVICES) {
-
-    int oldest = 0;
-    for (int i = 1; i < discoveredDeviceCount; i++) {
-      if ((int32_t)(discoveredDevices[i].lastSeen - discoveredDevices[oldest].lastSeen) < 0) oldest = i;
-    }
-    if (millis() - discoveredDevices[oldest].lastSeen < UDP_PEER_EXPIRE_MS) return;
-    discoveredDevices[oldest] = discoveredDevices[discoveredDeviceCount - 1];
-    discoveredDeviceCount--;
-  }
+  if (discoveredDeviceCount >= MAX_DISCOVERED_DEVICES) return;
 
   DiscoveredDevice& d = discoveredDevices[discoveredDeviceCount];
   copy_cstr(d.ip, sizeof(d.ip), ip);
@@ -132,7 +120,8 @@ void sendUdpUnicastToGroup(const char* payload, size_t len) {
   if (n <= 0 || (size_t)n >= sizeof(targetMatchString)) return;
   const size_t matchLen = (size_t)n;
 
-  static char syncPayload[UDP_MAX_PACKET + 40];
+  // "<sub_type>|<frame>" - the receiver splits at the first '|'.
+  char syncPayload[600];
   const int m = snprintf(syncPayload, sizeof(syncPayload), "%s|%s", localSubType, payload);
   if (m <= 0 || (size_t)m >= sizeof(syncPayload)) return;
 
@@ -143,7 +132,6 @@ void sendUdpUnicastToGroup(const char* payload, size_t len) {
     IPAddress targetIP;
     if (targetIP.fromString(discoveredDevices[i].ip)) {
       udp_reply(targetIP, UDP_LOCAL_PORT, syncPayload, (size_t)m);
-      yield();
     }
   }
   udp_last_send = millis(); 
@@ -195,30 +183,6 @@ void udp_handle_packet(const char* packet, size_t len,
     return;
   }
 
-  if (strncmp(packet, "WM!", 3) == 0) {
-    const char* lastComma = strrchr(packet, ',');
-    if (lastComma != nullptr) {
-      char ipbuf[16];
-      ip_to_cstr(from, ipbuf, sizeof(ipbuf));
-      if (strcmp(lastComma + 1, "broadcast") == 0 || strcmp(lastComma + 1, "listen") == 0) {
-        char peer[64];
-        const int n = snprintf(peer, sizeof(peer), "%s|%s|%s",
-                               MODULE_TYPE(conf_type), MODULE_sub_TYPE(conf_sub_type),
-                               (strcmp(lastComma + 1, "broadcast") == 0) ? "master" : "slave");
-        if (n > 0 && (size_t)n < sizeof(peer)) addDeviceToList(ipbuf, peer);
-      }
-    }
-    return;
-  }
-
-  if (Udp_mode == UDP_MODE_LISTEN && strchr(packet, '|') == nullptr) {
-    const bool backupMaster = UdpSettings.udpMaster;
-    UdpSettings.udpMaster   = false;
-    CheckPayload(packet, len);
-    UdpSettings.udpMaster   = backupMaster;
-    return;
-  }
-
   // "<sub_type>|<frame>" - only a listener applies it.
   if (Udp_mode == UDP_MODE_LISTEN) {
     const char* pipeChar = strchr(packet, '|');
@@ -233,11 +197,10 @@ void udp_handle_packet(const char* packet, size_t len,
     if (strcmp(receivedSubType, MODULE_sub_TYPE(conf_sub_type)) != 0) return;
 
     const char* actualPayload = pipeChar + 1;
-
-    const bool backupMaster = UdpSettings.udpMaster;
-    UdpSettings.udpMaster   = false;
+    const bool backupMaster   = UdpSettings.udpMaster;
+    UdpSettings.udpMaster     = false;
     CheckPayload(actualPayload, strlen(actualPayload));
-    UdpSettings.udpMaster   = backupMaster;
+    UdpSettings.udpMaster     = backupMaster;
   }
 }
 
@@ -296,16 +259,6 @@ void handleUdpSync_loop() {
       udp_rx[got] = '\0';
       udp_connected = 1;
       udp_handle_packet(udp_rx, (size_t)got, from, port);
-    }
-  }
-
-  static uint32_t udp_expire_at = 0;
-  if ((int32_t)(millis() - udp_expire_at) >= 0) {
-    udp_expire_at = millis() + UDP_PEER_EXPIRE_MS;
-    for (int i = discoveredDeviceCount - 1; i >= 0; i--) {
-      if (millis() - discoveredDevices[i].lastSeen < UDP_PEER_EXPIRE_MS) continue;
-      discoveredDevices[i] = discoveredDevices[discoveredDeviceCount - 1];
-      discoveredDeviceCount--;
     }
   }
 

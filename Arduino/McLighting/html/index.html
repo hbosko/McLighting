@@ -273,7 +273,7 @@ canvas { display: block; width: 333px !important; height: 333px !important; bord
     </div>
 
     <div class="sub_mod_box">
-      <button class="green btn_link mdl" onclick="window.location.href='/esp/fw'">Firmware update</button>
+      <button class="green btn_link mdl" onclick="prikaziHtml('/esp/fw', 'Firmware Settings')">Firmware update</button>
     </div>
 
     <div class="sub_mod_box">
@@ -697,10 +697,7 @@ function initWebSocket() {
   websock.onclose = function() { console.log("WS out, retry 2 sec..."); WS_id.classList.remove('yellow'); WS_id.classList.add('red'); setTimeout(initWebSocket, 2000); };
 
   websock.onmessage = function(e) {
-    var edata = String(e.data || "");
-    // Firmware frames are "topic\n{json}" (notifyClients); the strip state is bare JSON.
-    var nl = edata.indexOf("\n");
-    if (nl > 0 && nl < 32 && edata.charAt(0) !== "{") edata = edata.slice(nl + 1);
+    var edata = e.data;
     console.log('WebSocket DATA: ' + edata);
     ws_waiting = 0;
     
@@ -820,16 +817,17 @@ function renderDynamicPaletteButtons(paletteList, type) {
     btn.className = `palette-btn btn_palette btn_palette_${type}`; 
     btn.setAttribute('data-palette', palette.id);
     
-    btn.innerText = palette.nm;
+    const pname = palette.nm || palette.name || ('#' + palette.id);
+    btn.innerText = pname;
 
-    const colors = palette.clr || ["#555", "#222"];
+    const colors = palette.clr || palette.colors || ["#555", "#222"];
     btn.style.background = `linear-gradient(135deg, ${colors.join(', ')})`;
 
     btn.onclick = () => {
       if (typeof websock !== 'undefined' && websock.readyState === WebSocket.OPEN) {
         const wsMessage = `${wsPrefix}${palette.id}`;
         websock.send(wsMessage);
-        console.log(`palete: ${wsMessage} (${palette.nm})`);
+        console.log(`palete: ${wsMessage} (${pname})`);
         
         document.querySelectorAll(".btn_palette").forEach(b => b.classList.remove("btn_active"));
         btn.classList.add("btn_active");
@@ -845,9 +843,9 @@ function renderDynamicPaletteButtons(paletteList, type) {
 function reboot() {
   var rbt = confirm("Reboot module?");
   if (rbt == true) {
-    notify_Clients("ESP", 'rbt');
+    notify_Clients("ESP", 'reboot');
   } else {
-    notify_Clients("ESP", 'rbt0');
+    notify_Clients("ESP", 'Reboot ABORT!');
   }
 }
 

@@ -20,10 +20,7 @@ void client_state() {
 
   if (!anyNew) return;
 
-  #ifdef ENABLE_webSockets
-    publish_WS("client changed");
-  #endif
   #ifdef ENABLE_MQTT
-    if (MQTT_connected) publish_Mqtt(mqtt_event, "client changed");
+    if (MQTT_connected) publish_Mqtt(mqtt_event, "changed");
   #endif
 }

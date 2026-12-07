@@ -33,8 +33,11 @@
 #define mode_esp_h
 
 #define MODE_COUNT (sizeof(_modes)/sizeof(_modes[0]))
-#define MODE_PTR(x) this->*_modes[x].mode_ptr
-#define MODE_NAME(x) _modes[x].name
+// The mode table lives in flash (PROGMEM) - on the ESP8266 the old non-const table cost ~1.2 KB of RAM.
+// Entries are read through mode_fetch() / mode_name_fetch(); names of the custom modes are kept in a
+// small separate RAM array (see WS2812FX.cpp), because they are assigned at run time.
+#define MODE_PTR(x) this->*mode_fetch(x)
+#define MODE_NAME(x) mode_name_fetch(x)
 
 #define FX_MODE_STATIC                   0
 #define FX_MODE_BLINK                    1
@@ -244,7 +247,7 @@ const char name_101[] PROGMEM = "Custom 5";
 
 // define static array of member function pointers.
 // make sure the order of the _modes array elements matches the FX_MODE_* values
-__attribute__ ((unused)) static mode _modes[] = {
+__attribute__ ((unused)) static const mode _modes[] PROGMEM = {
   { FSH(name_0),  FSH(cat_simple),  &WS2812FX::mode_static },
   { FSH(name_1),  FSH(cat_simple),  &WS2812FX::mode_blink },
   { FSH(name_2),  FSH(cat_special), &WS2812FX::mode_breath },
@@ -338,5 +341,24 @@ __attribute__ ((unused)) static mode _modes[] = {
   { FSH(name_100), FSH(cat_custom),  &WS2812FX::mode_custom_0 },
   { FSH(name_101), FSH(cat_custom),  &WS2812FX::mode_custom_1 }
 };
+
+
+typedef uint16_t (WS2812FX::*mode_fn_t)(void);
+
+static inline mode_fn_t mode_fetch(uint8_t i) {
+  mode_fn_t f;
+  memcpy_P(&f, &_modes[i].mode_ptr, sizeof(f));
+  return f;
+}
+
+#if defined(ESP8266)
+  #define MODE_NAME_READ(p) ((const __FlashStringHelper*)pgm_read_dword(p))
+#else
+  #define MODE_NAME_READ(p) (*(p))
+#endif
+
+static inline const __FlashStringHelper* mode_name_fetch(uint8_t i) {
+  return MODE_NAME_READ(&_modes[i].name);
+}
 
 #endif

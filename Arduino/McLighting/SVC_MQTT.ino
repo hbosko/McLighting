@@ -9,10 +9,7 @@ constexpr uint32_t MQTT_RETRY_MAX_MS = 300000;
 uint32_t mqtt_retry_ms = MQTT_RETRY_MIN_MS;
 
 volatile bool mqtt_info_pending = false;
-
-uint32_t mqtt_tick_5s     = 0;
-uint32_t mqtt_tick_30s    = 0;
-uint32_t mqtt_state_hash  = 0;     // FNV-1a of the last state sent, 0 = none yet
+constexpr size_t MQTT_CMD_MAX = 256;
 
 const char sTopicFormat[] PROGMEM = "%s/%s/%s";   // prefix / name / topic
 
@@ -80,9 +77,7 @@ void connectToMqtt() {
 }
 
 
-// Built and published from loop(), never from inside the MQTT callback: a 1 KB
-// JSON document there runs while the client still holds its own buffers.
-void mqtt_publish_ESP_info(const char* topic) {
+void mqtt_publish_info(const char* topic) {
   if (MQTT_connected != 1) return;
   const size_t n = ESPinfo_json(json_scratch, sizeof(json_scratch));
   if (n == 0) {
@@ -92,48 +87,12 @@ void mqtt_publish_ESP_info(const char* topic) {
   publish_Mqtt(topic, json_scratch, n);
 }
 
-static uint32_t fnv1a(const char* p, size_t n) {
-  uint32_t h = 2166136261UL;
-  while (n--) { h ^= (uint8_t)*p++; h *= 16777619UL; }
-  return h ? h : 1;                  // 0 is reserved for "nothing sent yet"
-}
-
-// Streams the strip state into json_scratch and publishes it on "<prefix>/state".
-// force = false: skipped when the bytes are the same as the last send.
-void mqtt_publish_STRIP_state(bool force) {
-  if (MQTT_connected != 1) return;
-  BufPrint sink(json_scratch, sizeof(json_scratch));
-  strip_status_json(sink);
-  if (sink.overflow || sink.len == 0) return;
-  json_scratch[sink.len] = '\0';
-
-  const uint32_t h = fnv1a(json_scratch, sink.len);
-  if (!force && h == mqtt_state_hash) return;
-  mqtt_state_hash = h;
-  publish_Mqtt(mqtt_state, json_scratch, sink.len);
-}
-
-static void mqtt_periodic(uint32_t now) {
-  if (mqtt_info_pending) {
-    mqtt_info_pending = false;
-    mqtt_publish_ESP_info(mqtt_announce);
-    mqtt_publish_STRIP_state(true);
-    return;
-  }
-  if (now - mqtt_tick_30s >= interval_30s) {
-    mqtt_tick_30s = now;
-    mqtt_publish_ESP_info(mqtt_ESPinfo);
-    return;
-  }
-  if (now - mqtt_tick_5s >= interval_5s) {
-    mqtt_tick_5s = now;
-    mqtt_publish_STRIP_state(false);
-  }
-}
-
 void MQTT_LOOP() {
   if (MQTT_connected == 1) {
-    mqtt_periodic(millis());
+    if (mqtt_info_pending) {
+      mqtt_info_pending = false;
+      mqtt_publish_info(mqtt_announce);
+    }
     return;
   }
   if (WiFi.status() != WL_CONNECTED) return;
@@ -157,15 +116,11 @@ void onMqttConnect(bool sessionPresent) {
 
   subscribeMqtt(mqtt_ping);
   subscribeMqtt(mqtt_reboot);
+  subscribeMqtt(mqtt_cmd);
   #ifdef FIRMWARE_UPDATE
     subscribeMqtt(mqtt_firmware);
   #endif
 
-    mqtt_publish_ESP_info(mqtt_announce);
-
-  mqtt_tick_5s  = millis();
-  mqtt_tick_30s = mqtt_tick_5s;
-  mqtt_state_hash   = 0;
   mqtt_info_pending = true;
 }
 
@@ -207,12 +162,19 @@ void onMqttMessage(const char* topic, char* payload, AsyncMqttClientMessagePrope
     return;
   }
 
+  if (topic_ends_with(topic, mqtt_cmd)) {
+    char cmd[MQTT_CMD_MAX + 1];
+    const size_t n = (len < MQTT_CMD_MAX) ? len : MQTT_CMD_MAX;
+    memcpy(cmd, payload, n);
+    cmd[n] = '\0';
+    CheckPayload(cmd, n);
+    return;
+  }
+
   if (topic_ends_with(topic, mqtt_reboot)) {
     if (len == 3 && strncmp(payload, "rbt", 3) == 0) esp_reboot = true;
     return;
   }
-
-  CheckPayload(payload, len);
 }
 
 #endif 

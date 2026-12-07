@@ -1,7 +1,7 @@
 #pragma once
 
 #ifndef ENABLE_DEBUG_service
-  #define ENABLE_DEBUG_service       1
+  #define ENABLE_DEBUG_service       0
 #endif
 #ifndef ENABLE_webSockets_service
   #define ENABLE_webSockets_service  1

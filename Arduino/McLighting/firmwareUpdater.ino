@@ -44,8 +44,11 @@ bool fw_update(uint8_t state, const char* msg, char* out, size_t out_len) {
     default: break;
   }
 
+  char ipbuf[16];
+  ip_to_cstr(WiFi.localIP(), ipbuf, sizeof(ipbuf));
+
   info[F("name")] = device_name;
-  info[F("ip")]   = WiFi.localIP().toString();
+  info[F("ip")]   = ipbuf;
   info[F("brd")]  = F(ARDUINO_BOARD);
   info[F("ver")]  = FIRMWARE_VERSION;
   #ifdef ENABLE_MQTT
@@ -53,23 +56,7 @@ bool fw_update(uint8_t state, const char* msg, char* out, size_t out_len) {
     info[F("sub_modul")] = MODULE_sub_TYPE(conf_sub_type);
   #endif
 
-  struct BufPrint : Print {
-    char* buf; size_t cap; size_t len;
-    BufPrint(char* b, size_t c) : buf(b), cap(c), len(0) {}
-    size_t write(uint8_t ch) override {
-      if (len + 1 >= cap) return 0;
-      buf[len++] = (char)ch;
-      return 1;
-    }
-    size_t write(const uint8_t* data, size_t n) override {
-      const size_t room = cap - 1 - len;
-      if (n > room) n = room;
-      memcpy(buf + len, data, n);
-      len += n;
-      return n;
-    }
-  } sink(out, out_len);
-
+  BufPrint sink(out, out_len);
   serializeJson(doc, sink);
   out[sink.len] = '\0';
   return sink.len > 0;
@@ -107,9 +94,11 @@ void update_progress(int cur, int total) {
   DEBUG_PRINTF_P("FW: %s\n", sendData);
 
   #ifdef ENABLE_MQTT
-    static int last_reported_percent = -1;
-    if (percent % 10 == 0 && percent != last_reported_percent) {
-      last_reported_percent = percent;
+
+    static int last_bucket = -1;
+    const int bucket = percent / 10;
+    if (bucket != last_bucket) {
+      last_bucket = bucket;
       fw_status_publish(FW_status_PROGRESS, sendData);
     }
   #endif

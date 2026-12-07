@@ -1,25 +1,9 @@
-const char* const BuiltInPalettesNames[] PROGMEM = {
-  "Neon Rage",
-  "Deep Anger",
-  "Chill Out",
-  "Sunset",
-  "Cyberpunk",
-  "Forest",
-  "Synthwave",
-  "Toxic Waste",
-  "Ice Kingdom",
-  "Volcano",
-  "Miami Vice",
-  "Matrix Code",
-  "Candy Shop",
-  "Deep Ocean",
-  "Halloween",
-  "Aurora",
-  "Gold Rush",
-  "Arcade",
-  "Space Warp",
-  "Zen Garden"
-};
+#pragma once
+
+const char BuiltInPaletteNames[] PROGMEM =
+  "Neon Rage\0Deep Anger\0Chill Out\0Sunset\0Cyberpunk\0Forest\0Synthwave\0Toxic Waste\0"
+  "Ice Kingdom\0Volcano\0Miami Vice\0Matrix Code\0Candy Shop\0Deep Ocean\0Halloween\0Aurora\0"
+  "Gold Rush\0Arcade\0Space Warp\0Zen Garden";
 
 const uint32_t BuiltInPalettes[][3] PROGMEM = {
   {0xFF0055, 0x00FFCC, 0x9900FF}, // 0: Neon Rage
@@ -41,7 +25,24 @@ const uint32_t BuiltInPalettes[][3] PROGMEM = {
   {0xD4AF37, 0x8B6508, 0xFFDF00}, // 16: Gold Rush
   {0xFF0000, 0x0000FF, 0xFFFF00}, // 17: Arcade
   {0x4B0082, 0xFF00FF, 0x000011}, // 18: Space Warp
-  {0x556B2F, 0x8FBC8F, 0xD2B48C}  // 19: Zen Garden 
+  {0x556B2F, 0x8FBC8F, 0xD2B48C}  // 19: Zen Garden
 };
 
-const uint8_t BUILTIN_PALETTE_COUNT = sizeof(BuiltInPalettes) / sizeof(BuiltInPalettes[0]);
+constexpr uint8_t BUILTIN_PALETTE_COUNT = sizeof(BuiltInPalettes) / sizeof(BuiltInPalettes[0]);
+
+// Copies name number `idx` out of the blob. Returns false when idx is out of range.
+static inline bool builtin_palette_name(uint8_t idx, char* out, size_t out_len) {
+  if (out == nullptr || out_len == 0) return false;
+  out[0] = '\0';
+  if (idx >= BUILTIN_PALETTE_COUNT) return false;
+  PGM_P p = BuiltInPaletteNames;
+  for (uint8_t i = 0; i < idx; i++) p += strlen_P(p) + 1;
+  strncpy_P(out, p, out_len - 1);
+  out[out_len - 1] = '\0';
+  return true;
+}
+
+static inline uint32_t builtin_palette_color(uint8_t idx, uint8_t c) {
+  if (idx >= BUILTIN_PALETTE_COUNT || c > 2) return 0;
+  return pgm_read_dword(&(BuiltInPalettes[idx][c]));
+}

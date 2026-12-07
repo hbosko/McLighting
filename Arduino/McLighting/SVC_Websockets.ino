@@ -1,7 +1,7 @@
 
 #ifdef ENABLE_webSockets
 
-constexpr size_t WS_PAYLOAD_MAX = 128;
+constexpr size_t WS_PAYLOAD_MAX = 256;   // commands are short; a longer frame is truncated (and logged)
 
 void init_webSockets() {
   ws.onEvent(wsEvent);
@@ -16,10 +16,7 @@ void wsEvent(AsyncWebSocket* server, AsyncWebSocketClient* client, AwsEventType 
       char ipbuf[16];
       ip_to_cstr(client->remoteIP(), ipbuf, sizeof(ipbuf));
       DEBUG_PRINTF_P("WS[%u] connect %s\n", client->id(), ipbuf);
-
-      send_strip_state_ws(client);
-        ws_publish_info();
-
+      ws_info_req = true;
       break;
     }
 
@@ -54,9 +51,6 @@ void wsEvent(AsyncWebSocket* server, AsyncWebSocketClient* client, AwsEventType 
         snprintf(WS_client, CLIENT_IP_LEN, "%u.%u.%u.%u", (unsigned)ip[0], (unsigned)ip[1], (unsigned)ip[2], (unsigned)ip[3]);
       }
 
-      if (handle_strip_payload(payload, n)) {
-        send_strip_state_ws(client);
-      }
       CheckPayload(payload, n);
       break;
     }

@@ -1,406 +1,231 @@
+// ---------------------------------------------------------------------------
+// Command parser shared by WebSocket, UDP and MQTT.
+//
+//   #RRGGBB        main colour, keeps the running effect   (a palette is switched off)
+//   *RRGGBB        main colour + static mode
+//   /<n>           effect number n
+//   ?<0..255>      speed            %<0..255>   brightness
+//   p<n> / c<n>    built-in / custom palette n
+//   =<name>        legacy named effects (mapped to WS2812FX modes)
+//   !LLRRGGBB      single LED       +LLRRGGBB+LLRRGGBB...   several LEDs
+//   RSSEERRGGBB... LED range(s)
+//   $              send the device info          ESP-reboot / ESP-rbt   reboot
+//
+// ---------------------------------------------------------------------------
 
-void autoTick() {
-  if (strip == nullptr) return;
-  strip->setColor(autoParams[autoCount][0]);
-  strip->setSpeed(convertSpeed((char)autoParams[autoCount][1]));
-  strip->setMode((char)autoParams[autoCount][2]);
-  autoTicker.once_ms((uint32_t)autoParams[autoCount][3], autoTick);
-//  DBG_OUTPUT_PORT.printf("autoTick[%d]: {0x%06x, %d, %d, %d}\n", autoCount, autoParams[autoCount][0], (char)autoParams[autoCount][1], (char)autoParams[autoCount][2], (uint32_t)autoParams[autoCount][3]);
-
-  autoCount++;
-  if (autoCount >= (sizeof(autoParams) / sizeof(autoParams[0]))) autoCount = 0;
-}
-
-void handleAutoStart() {
-  if (strip == nullptr) return;
-  autoCount = 0;
-  autoTick();
-  strip->start();
-}
-
-void handleAutoStop() {
-  autoTicker.detach();
-  if (strip != nullptr) strip->stop();
-}
-
-void handleSetWS2812FXMode(const char * mypayload) {
-  Mode = SET_MODE;
-  char ws2812fx_mode_tmp = (char) strtol((const char *) &mypayload[1], NULL, 10);
-  const int mode_count = (strip != nullptr) ? (int)strip->getModeCount() : 0;
-  if (mode_count <= 0) return;
-  ws2812fx_mode = constrain(ws2812fx_mode_tmp, 0, mode_count - 1);
-}
-
-#ifdef ENABLE_LEGACY_ANIMATIONS
-  void handleSetNamedMode(String str_mode) {
-    exit_func = true;
-  
-    if (str_mode.startsWith("=off")) {
-      Mode = OFF;
-    }
-    if (str_mode.startsWith("=all")) {
-      ws2812fx_mode = FX_MODE_STATIC;
-      Mode = SET_MODE;
-    }
-    if (str_mode.startsWith("=wipe")) {
-      Mode = WIPE;
-    }
-    if (str_mode.startsWith("=rainbow")) {
-      Mode = RAINBOW;
-    }
-    if (str_mode.startsWith("=rainbowCycle")) {
-      Mode = RAINBOWCYCLE;
-    }
-    if (str_mode.startsWith("=theaterchase")) {
-      Mode = THEATERCHASE;
-    }
-    if (str_mode.startsWith("=twinkleRandom")) {
-      Mode = TWINKLERANDOM;
-    }
-    if (str_mode.startsWith("=theaterchaseRainbow")) {
-      Mode = THEATERCHASERAINBOW;
-    }
-    if (str_mode.startsWith("=tv")) {
-      Mode = TV;
-    }
+static bool parse_hex_digits(const char* s, uint8_t n, uint32_t& out) {
+  uint32_t v = 0;
+  for (uint8_t i = 0; i < n; i++) {
+    const char c = s[i];
+    uint8_t d;
+    if (c >= '0' && c <= '9')      d = c - '0';
+    else if (c >= 'a' && c <= 'f') d = c - 'a' + 10;
+    else if (c >= 'A' && c <= 'F') d = c - 'A' + 10;
+    else return false;
+    v = (v << 4) | d;
   }
-#endif
-
-// ***************************************************************************
-// Handler functions for WS
-// ***************************************************************************
-void handleSetMainColor(const char* mypayload) {
-  // decode rgb data
-  uint32_t rgb = (uint32_t) strtol((const char *) &mypayload[1], NULL, 16);
-  main_color.red = ((rgb >> 16) & 0xFF);
-  main_color.green = ((rgb >> 8) & 0xFF);
-  main_color.blue = ((rgb >> 0) & 0xFF);
-
-  if (strip) {
-    strip->setColor(main_color.red, main_color.green, main_color.blue);
-  }
-
-  Mode = SETCOLOR;
-}
-
-void handleSetAllMode(const char * mypayload) {
-  // decode rgb data
-  uint32_t rgb = (uint32_t) strtol((const char *) &mypayload[1], NULL, 16);
-
-  main_color.red = ((rgb >> 16) & 0xFF);
-  main_color.green = ((rgb >> 8) & 0xFF);
-  main_color.blue = ((rgb >> 0) & 0xFF);
-
-//  DEBUG_PRINTLN("WS: Set all leds to main color: [%u] [%u] [%u]\n", main_color.red, main_color.green, main_color.blue);
-  #ifdef ENABLE_LEGACY_ANIMATIONS
-    exit_func = true;
-  #endif
-  ws2812fx_mode = FX_MODE_STATIC;
-  Mode = SET_MODE;
-}
-
-void handleSetSingleLED(const char * mypayload, char firstChar = 0) {
-  // decode led index
-  char templed[3];
-  strncpy (templed, (const char *) &mypayload[firstChar], 2 );
-  char led = atoi(templed);
-
-//  DEBUG_PRINTLN("led value: [%i]. Entry threshold: <= [%i] (=> %s)\n", led, strip->numPixels(), mypayload );
-  if (strip != nullptr && led < strip->numPixels()) {
-    char redhex[3];
-    char greenhex[3];
-    char bluehex[3];
-    strncpy (redhex, (const char *) &mypayload[2 + firstChar], 2 );
-    strncpy (greenhex, (const char *) &mypayload[4 + firstChar], 2 );
-    strncpy (bluehex, (const char *) &mypayload[6 + firstChar], 2 );
-    redhex[2] = 0x00;
-    greenhex[2] = 0x00;
-    bluehex[2] = 0x00;
-    const uint8_t red   = (uint8_t)strtol(redhex, NULL, 16);
-    const uint8_t green = (uint8_t)strtol(greenhex, NULL, 16);
-    const uint8_t blue  = (uint8_t)strtol(bluehex, NULL, 16);
-//    DEBUG_PRINTLN("rgb.red: [%s] rgb.green: [%s] rgb.blue: [%s]\n", redhex, greenhex, bluehex);
-//    DEBUG_PRINTLN("rgb.red: [%i] rgb.green: [%i] rgb.blue: [%i]\n", strtol(redhex, NULL, 16), strtol(greenhex, NULL, 16), strtol(bluehex, NULL, 16));
-//    DEBUG_PRINTLN("WS: Set single led [%i] to [%i] [%i] [%i] (%s)!\n", led, ledstates[led].red, ledstates[led].green, ledstates[led].blue, mypayload);
-
-
-    strip->setPixelColor(led, red, green, blue);
-    strip->show();
-  }
-  #ifdef ENABLE_LEGACY_ANIMATIONS
-    exit_func = true;
-  #endif
-  Mode = CUSTOM;
-}
-
-void handleSetDifferentColors(const char * mypayload) {
-  char* nextCommand = 0;
-  nextCommand = (char*) strtok((char*) mypayload, "+");
-  while (nextCommand) {
-    handleSetSingleLED(nextCommand, 0);
-    nextCommand = (char*) strtok(NULL, "+");
-  }
-}
-
-void handleRangeDifferentColors(const char * mypayload) {
-  char* nextCommand = 0;
-  nextCommand = (char*) strtok((char*) mypayload, "R");
-
-  while (nextCommand) {
-    // Loop for each LED.
-    char startled[3] = { 0, 0, 0 };
-    char endled[3] = { 0, 0, 0 };
-    char colorval[7] = { 0, 0, 0, 0, 0, 0, 0 };
-    strncpy ( startled, (const char *) &nextCommand[0], 2 );
-    strncpy ( endled, (const char *) &nextCommand[2], 2 );
-    strncpy ( colorval, (const char *) &nextCommand[4], 6 );
-    int rangebegin = atoi(startled);
-    int rangeend = atoi(endled);
-//    DEBUG_PRINTLN("Setting RANGE from [%i] to [%i] as color [%s] \n", rangebegin, rangeend, colorval);
-
-    while ( rangebegin <= rangeend ) {
-      char rangeData[9] = { 0, 0, 0, 0, 0, 0, 0, 0, 0 };
-      if ( rangebegin < 10 ) {
-        // Create the valid 'nextCommand' structure
-        sprintf(rangeData, "0%d%s", rangebegin, colorval);
-      }
-      if ( rangebegin >= 10 ) {
-        // Create the valid 'nextCommand' structure
-        sprintf(rangeData, "%d%s", rangebegin, colorval);
-      }
-      // Set one LED
-      handleSetSingleLED((char*) rangeData, 0);
-      rangebegin++;
-    }
-
-    // Next Range at R
-    nextCommand = (char*) strtok(NULL, "R");
-  }
-}
-
-
-constexpr size_t STRIP_PAYLOAD_MAX = 128;
-
-bool handle_strip_payload(const char* payload, size_t len) {
-  if (payload == nullptr || len == 0) return false;
-  if (len > STRIP_PAYLOAD_MAX) return false;
-
-  if (payload[0] == '#') {
-    isCustomPaletteActive = false;
-    
-    handleSetMainColor(payload);
-
-    DEBUG_PRINT("Set main color to:: ");
-    DEBUG_PRINT(main_color.red);
-    DEBUG_PRINT(main_color.green);
-    DEBUG_PRINT(main_color.blue);
-    DEBUG_PRINTLN();
-
-    if (strip && (strip->getMode() == FX_MODE_PALETTE_STATIC || strip->getMode() == 17)) {
-      strip->setMode(FX_MODE_STATIC);
-      ws2812fx_mode = FX_MODE_STATIC;
-    }
-
-    if (strip) {
-      strip->setColor(main_color.red, main_color.green, main_color.blue);
-      strip->trigger();
-    }
-
-    save_strip_state_ticker.detach();
-    save_strip_state_ticker.once(save_ticker_state_time, Trigger_Save_State);
-  }
-
-
-  // ? ==> Nastavi hitrost
-  else if (payload[0] == '?') {
-    long d = strtol(&payload[1], NULL, 10);
-    
-    ws2812fx_speed = constrain(d, 0, 255);
-    Mode = SETSPEED;
-
-    DEBUG_PRINT("SPEED set to: ");
-    DEBUG_PRINTLN(ws2812fx_speed);
-
-    //notifyClients(notify_evt, notify_OK); // DONT sPAM!
-
-    save_strip_state_ticker.detach();
-    save_strip_state_ticker.once(save_ticker_state_time, []() {
-      if (strip) {
-        strip->setSpeed(convertSpeed(ws2812fx_speed));
-      }
-      Trigger_Save_State();
-    });
-  }
-
-
-  // % ==> Nastavi svetlost
-  else if (payload[0] == '%') {
-    long b = strtol(&payload[1], NULL, 10);
-
-    brightness = constrain(b, 0, 255);
-    Mode = BRIGHTNESS;
-
-    DEBUG_PRINT("Target BRIGHTNESS set to:: ");
-    DEBUG_PRINTLN(brightness);
-    
-    //notifyClients(notify_evt, notify_OK); // DONT sPAM!
-    
-    save_strip_state_ticker.detach();
-    save_strip_state_ticker.once(save_ticker_state_time, []() {
-      if (strip) {
-        strip->setBrightness(brightness); 
-      }
-      Trigger_Save_State();
-    });
-  }
-
-
-  else if (payload[0] == '*') {
-    handleSetAllMode(payload);
-
-    isCustomPaletteActive = false; 
-      DEBUG_PRINTLN("Set main STATIC color to: ");
-      DEBUG_PRINTLN(payload);
-    //notifyClients(notify_evt, notify_OK); // DONT sPAM!
-
-      save_strip_state_ticker.detach();
-      save_strip_state_ticker.once(save_ticker_state_time, Trigger_Save_State);
-  }
-
-  else if (payload[0] == '!') {
-    handleSetSingleLED(payload, 1);
-      DEBUG_PRINTLN("Set single LED to:: ");
-    
-      save_strip_state_ticker.detach();
-      save_strip_state_ticker.once(save_ticker_state_time, Trigger_Save_State);
-  }
-
-  else if (payload[0] == '+') {
-    handleSetDifferentColors(payload);
-      DEBUG_PRINTLN("Set multiple LED to:: ");
-  }
-
-  else if (payload[0] == 'R') {
-
-    char ranges[STRIP_PAYLOAD_MAX];
-    memcpy(ranges, payload, len);
-    ranges[len] = '\0';
-    handleRangeDifferentColors(ranges);
-      DEBUG_PRINTLN("Set range of LEDs to:: ");
-  }
-
-  #ifdef ENABLE_LEGACY_ANIMATIONS
-    else if (payload[0] == '=') {
-      handleSetNamedMode(&payload[1]);
-
-        DEBUG_PRINT("Set named Mode to:: ");
-        DEBUG_PRINTLN(&payload[1]);
-
-        save_strip_state_ticker.detach();
-        save_strip_state_ticker.once(save_ticker_state_time, Trigger_Save_State);
-    }
-  #endif
-
-  else if (payload[0] == '$') {
-      DEBUG_PRINTLN("Get status Info");
-  }
-
-  else if (payload[0] == '~') {
-      DEBUG_PRINTLN("Get WS2812 modes");
-  }
-
-  else if (payload[0] == '/') {
-    if (strip) strip->start();
-    handleSetWS2812FXMode(payload);
-    
-      DEBUG_PRINT("Set WS2812 Mode: ");
-      DEBUG_PRINTLN(payload);
-
-      save_strip_state_ticker.detach();
-      save_strip_state_ticker.once(save_ticker_state_time, Trigger_Save_State);
-  }
-
-  else if (payload[0] == 'p') {
-    paletteIdx = atoi(payload + 1);
-    
-      DEBUG_PRINT("P - paletteIdx: ");
-      DEBUG_PRINTLN(paletteIdx);
-
-      isCustomPaletteActive = false;
-
-    if (strip != nullptr && paletteIdx < BUILTIN_PALETTE_COUNT) {
-      WS2812FX::Segment* seg = strip->getSegment(0);
-      if (seg != nullptr) {
-        seg->colors[0] = pgm_read_dword(&(BuiltInPalettes[paletteIdx][0]));
-        seg->colors[1] = pgm_read_dword(&(BuiltInPalettes[paletteIdx][1]));
-        seg->colors[2] = pgm_read_dword(&(BuiltInPalettes[paletteIdx][2]));
-      }
-      if (strip->getMode() == FX_MODE_STATIC) strip->setMode(FX_MODE_PALETTE_STATIC);
-      strip->trigger();
-      
-        save_strip_state_ticker.detach();
-        save_strip_state_ticker.once(save_ticker_state_time, Trigger_Save_State);
-    }
-  }
-
-  else if (payload[0] == 'c') {
-    paletteIdx = atoi(payload + 1);
-
-      DEBUG_PRINT("C - paletteIdx: ");
-      DEBUG_PRINTLN(paletteIdx);
-
-    if (strip != nullptr && paletteIdx < actual_custom_palette_count) {
-      isCustomPaletteActive = true;
-      if (strip->getMode() == FX_MODE_STATIC) {
-        strip->setMode(FX_MODE_PALETTE_STATIC); 
-      } 
-
-      if (
-        strip->getMode() == FX_MODE_PALETTE_COMET ||
-        strip->getMode() == FX_MODE_PALETTE_COMET_COLOR ||
-        strip->getMode() == FX_MODE_PALETTE_COMET_FOX ||
-        strip->getMode() == FX_MODE_PALETTE_FIREWORKS_1D ||
-        strip->getMode() == FX_MODE_PALETTE_MULTI_BOUNCE ||
-        strip->getMode() == FX_MODE_PALETTE_BOUNCE_SPARKLE ||
-        strip->getMode() == FX_MODE_PALETTE_BOUNCE_FADE
-      ){
-        // leave empty, dont overwrite background
-      }
-      else {
-        WS2812FX::Segment* seg = strip->getSegment(0);
-        if (seg != nullptr) {
-          seg->colors[0] = getCustomPaletteColor(paletteIdx, 0);
-          seg->colors[1] = getCustomPaletteColor(paletteIdx, 1);
-          seg->colors[2] = getCustomPaletteColor(paletteIdx, 2);
-        }
-      }
-      strip->trigger();
-      
-        save_strip_state_ticker.detach();
-        save_strip_state_ticker.once(save_ticker_state_time, Trigger_Save_State);
-    }
-  }
-
+  out = v;
   return true;
+}
+
+static bool parse_dec2(const char* s, uint8_t& out) {
+  if (s[0] < '0' || s[0] > '9' || s[1] < '0' || s[1] > '9') return false;
+  out = (uint8_t)((s[0] - '0') * 10 + (s[1] - '0'));
+  return true;
+}
+
+// "RRGGBB" (strtol style: shorter values are accepted)
+static bool parse_color(const char* s, uint32_t& rgb) {
+  char* end = nullptr;
+  const unsigned long v = strtoul(s, &end, 16);
+  if (end == s) return false;
+  rgb = (uint32_t)(v & 0xFFFFFF);
+  return true;
+}
+
+static void set_main_color(uint32_t rgb) {
+  main_color.red   = (uint8_t)(rgb >> 16);
+  main_color.green = (uint8_t)(rgb >> 8);
+  main_color.blue  = (uint8_t)rgb;
+}
+
+static void select_palette(uint8_t idx, bool custom) {
+  paletteIdx            = idx;
+  paletteIsCustom       = custom;
+  isCustomPaletteActive = true;
+  if (ws2812fx_mode == FX_MODE_STATIC) ws2812fx_mode = FX_MODE_PALETTE_STATIC;
+  strip_req_mode  = true;
+  strip_req_color = true;
+}
+
+static void paint_one(const char* s) { // s -> "LLRRGGBB"
+  uint8_t led;
+  uint32_t rgb;
+  if (!parse_dec2(s, led) || !parse_hex_digits(s + 2, 6, rgb)) return;
+  if (led >= strip->numPixels()) return;               // was `<=`: wrote one past the end
+  strip->setPixelColor(led, (uint8_t)(rgb >> 16), (uint8_t)(rgb >> 8), (uint8_t)rgb);
+}
+
+static void paint_leds(const char* payload) { // '!' or '+' payload
+  if (!strip_paint_begin()) return;
+  const char* p = payload;
+  while (*p != '\0') {
+    if (*p == '!' || *p == '+') { p++; continue; }
+    paint_one(p);
+    p = strchr(p, '+'); // next token, tokens are separated by '+'
+    if (p == nullptr) break;
+  }
+  strip_paint_end();
+}
+
+static void paint_ranges(const char* payload) { // "RSSEErrggbbRSSEErrggbb..."
+  if (!strip_paint_begin()) return;
+  const char* p = payload;
+  while (*p != '\0') {
+    if (*p == 'R') { p++; continue; }
+    uint8_t first, last;
+    uint32_t rgb;
+    if (parse_dec2(p, first) && parse_dec2(p + 2, last) && parse_hex_digits(p + 4, 6, rgb)) {
+      const uint16_t n = strip->numPixels();
+      for (uint16_t i = first; i <= last && i < n; i++) {
+        strip->setPixelColor(i, (uint8_t)(rgb >> 16), (uint8_t)(rgb >> 8), (uint8_t)rgb);
+      }
+    }
+    p = strchr(p, 'R');
+    if (p == nullptr) break;
+  }
+  strip_paint_end();
+}
+
+
+static bool legacy_named_mode(const char* name) {
+  struct Named { const char* name; uint8_t mode; };
+  static const Named table[] = {
+    { "all", FX_MODE_STATIC },                 { "wipe", FX_MODE_COLOR_WIPE },
+    { "rainbowCycle", FX_MODE_RAINBOW_CYCLE }, { "rainbow", FX_MODE_RAINBOW },
+    { "theaterchaseRainbow", FX_MODE_THEATER_CHASE_RAINBOW },
+    { "theaterchase", FX_MODE_THEATER_CHASE }, { "twinkleRandom", FX_MODE_TWINKLE_RANDOM },
+    { "tv", FX_MODE_FIRE_FLICKER }
+  };
+  if (strncmp(name, "off", 3) == 0) {
+    strip_req_off = true;
+    return true;
+  }
+  for (const Named& n : table) {
+    if (strncmp(name, n.name, strlen(n.name)) == 0) {
+      ws2812fx_mode = n.mode;
+      strip_req_mode = true;
+      strip_req_on   = true;
+      return true;
+    }
+  }
+  return false;
 }
 
 void CheckPayload(const char* payload, size_t len) {
   if (payload == nullptr || len == 0) return;
 
-  if (len >= 7 && strncmp(payload, "ESP-rbt", 7) == 0) {
+  if (strcmp(payload, "ESP-reboot") == 0 || (len >= 7 && strncmp(payload, "ESP-rbt", 7) == 0)) {
     DEBUG_PRINTLN(F("Reboot via WS/UDP/MQTT"));
     esp_reboot = true;
     return;
   }
 
   #ifdef ENABLE_UDP
-    if (Udp_mode == UDP_MODE_BROADCAST && payload[0] != '$' && payload[0] != '~') {
+    if (UdpSettings.udpMaster && payload[0] != '$' && payload[0] != '~') {
       if (millis() - udp_last_send > UDP_RELAY_MIN_MS) {
         sendUdpUnicastToGroup(payload, len);
       }
     }
   #endif
 
-  handle_strip_payload(payload, len);
-}
+  switch (payload[0]) {
+    case '#': {
+      uint32_t rgb;
+      if (!parse_color(payload + 1, rgb)) return;
+      set_main_color(rgb);
+      isCustomPaletteActive = false;
+      if (ws2812fx_mode == FX_MODE_PALETTE_STATIC) {
+        ws2812fx_mode = FX_MODE_STATIC;
+        strip_req_mode = true;
+      }
+      strip_req_color = true;
+      strip_save_state_later();
+      break;
+    }
 
+    case '*': {
+      uint32_t rgb;
+      if (!parse_color(payload + 1, rgb)) return;
+      set_main_color(rgb);
+      isCustomPaletteActive = false;
+      ws2812fx_mode  = FX_MODE_STATIC;
+      strip_req_mode  = true;
+      strip_req_color = true;
+      strip_req_on    = true;
+      strip_save_state_later();
+      break;
+    }
+
+    case '?':
+      ws2812fx_speed = (uint8_t)constrain(strtol(payload + 1, nullptr, 10), 0L, 255L);
+      strip_req_speed = true;
+      strip_save_state_later();
+      break;
+
+    case '%':
+      brightness = (uint8_t)constrain(strtol(payload + 1, nullptr, 10), 0L, 255L);
+      strip_req_bright = true;
+      strip_save_state_later();
+      break;
+
+    case '/':
+      ws2812fx_mode = (uint8_t)constrain(strtol(payload + 1, nullptr, 10), 0L, 255L);
+      strip_req_mode = true;
+      strip_req_on   = true;
+      strip_save_state_later();
+      publish_WS(notify_OK);
+      break;
+
+    case 'p': {
+      const long idx = strtol(payload + 1, nullptr, 10);
+      if (idx < 0 || idx >= (long)BUILTIN_PALETTE_COUNT) { DEBUG_PRINTLN(F("palette: bad built-in index")); return; }
+      select_palette((uint8_t)idx, false);
+      strip_save_state_later();
+      break;
+    }
+
+    case 'c': {
+      const long idx = strtol(payload + 1, nullptr, 10);
+      if (idx < 0 || idx >= (long)actual_custom_palette_count) { DEBUG_PRINTLN(F("palette: bad custom index")); return; }
+      select_palette((uint8_t)idx, true);
+      strip_save_state_later();
+      break;
+    }
+
+    case '=':
+      if (legacy_named_mode(payload + 1)) {
+        strip_save_state_later();
+        publish_WS(notify_OK);
+      }
+      break;
+
+    case '!':
+    case '+':
+      paint_leds(payload);
+      publish_WS(notify_OK);
+      break;
+
+    case 'R':
+      paint_ranges(payload);
+      publish_WS(notify_OK);
+      break;
+
+    case '$':
+      ws_info_req = true;
+      break;
+
+    default:
+      break;
+  }
+}

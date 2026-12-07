@@ -21,6 +21,22 @@ void custom_webserver_path() {
   #ifdef ENABLE_UDP
     serverOn_UDP();
   #endif
+
+  server.on(serverURL_getModes, HTTP_GET, [](AsyncWebServerRequest* request) {
+    AsyncResponseStream* response = request->beginResponseStream(F("application/json"));
+    no_cache(response);
+    listModesJSON(*response);
+    request->send(response);
+  });
+
+  server.on(serverURL_strip_state, HTTP_POST, handle_strip_state);
+
+  server.on(serverURL_edit_palettes, HTTP_GET, [](AsyncWebServerRequest* request) {
+    send_gz_page(request, palette_editor_html_gz, palette_editor_html_gz_len);
+  });
+
+  server_builtin_palettes();
+  handler_save_palettes();
 }
 
 static void send_index_page(AsyncWebServerRequest* request) {
@@ -50,7 +66,6 @@ static void send_index_page(AsyncWebServerRequest* request) {
 void init_WEB_server() {
   HTTP_enabled = 1;
 
-
   server.on(wifiPath, HTTP_ANY, [](AsyncWebServerRequest* request) { request->send(404); });
   server.on(esp_settings_path, HTTP_ANY, [](AsyncWebServerRequest* request) { request->send(404); });
   server.on("/wifi.json.tmp", HTTP_ANY, [](AsyncWebServerRequest* request) { request->send(404); });
@@ -60,7 +75,6 @@ void init_WEB_server() {
     server.on("/", HTTP_GET, [](AsyncWebServerRequest* request) {
       remember_client(HTTP_client, request);
 
-      // First boot / no router: the WiFi form is the only useful page.
       if (apActive) {
         AsyncResponseStream* response = request->beginResponseStream(F("text/html"));
         no_cache(response);
@@ -124,63 +138,6 @@ void init_WEB_server() {
 
   custom_webserver_path();
 
-  server.on(serverURL_getModes, HTTP_GET, [](AsyncWebServerRequest* request) {
-    AsyncResponseStream* response = request->beginResponseStream(F("application/json"));
-    no_cache(response);
-    listModesJSON(*response);
-    request->send(response);
-  });
-
-  server.on(serverURL_list_status, HTTP_GET, [](AsyncWebServerRequest* request) {
-    AsyncResponseStream* response = request->beginResponseStream(F("application/json"));
-    no_cache(response);
-    strip_status_json(*response);
-    request->send(response);
-  });
-
-  server.on("/stripstate.json", HTTP_GET, [](AsyncWebServerRequest* request) {
-    AsyncResponseStream* response = request->beginResponseStream(F("application/json"));
-    no_cache(response);
-    strip_status_json(*response);
-    request->send(response);
-  });
-
-  server.on(serverURL_strip_state, HTTP_POST, handle_strip_state);
-
-  server.on(serverURL_get_builtin_palettes, HTTP_GET, [](AsyncWebServerRequest* request) {
-    AsyncResponseStream* response = request->beginResponseStream(F("application/json"));
-    no_cache(response);
-    palettes_builtin_json(*response);
-    request->send(response);
-  });
-
-  server.on(serverURL_get_custom_palettes, HTTP_GET, [](AsyncWebServerRequest* request) {
-    AsyncResponseStream* response = request->beginResponseStream(F("application/json"));
-    no_cache(response);
-    palettes_custom_json(*response);
-    request->send(response);
-  });
-
-  server.on(serverURL_save_palettes, HTTP_POST,
-    [](AsyncWebServerRequest* request) { save_palettes_request(request); },
-    [](AsyncWebServerRequest* request, const String& filename, size_t index, uint8_t* data, size_t len, bool final) {},
-    [](AsyncWebServerRequest* request, uint8_t* data, size_t len, size_t index, size_t total) {
-      collect_palettes_body(request, data, len, index, total);
-    });
-
-  server.on(serverURL_edit_palettes, HTTP_GET, [](AsyncWebServerRequest* request) {
-    send_gz_page(request, palette_editor_html_gz, palette_editor_html_gz_len);
-  });
-
-  server.on("/strip", HTTP_GET, [](AsyncWebServerRequest* request) {
-    remember_client(HTTP_client, request);
-    #if include_indexHTML == 1
-      send_gz_page(request, index_html_gz, index_html_gz_len);
-    #else
-      send_index_page(request);
-    #endif
-  });
-
   server.serveStatic("/", LittleFS, "/");
 
   server.onNotFound([](AsyncWebServerRequest* request) {
@@ -195,8 +152,7 @@ void init_WEB_server() {
       return;
     }
 
-    AsyncWebServerResponse* response = request->beginResponse_P(404, F("text/html"),
-                                                               notFound_html_gz, notFound_html_gz_len);
+    AsyncWebServerResponse* response = request->beginResponse_P(404, F("text/html"), notFound_html_gz, notFound_html_gz_len);
     response->addHeader(F("Content-Encoding"), F("gzip"));
     no_cache(response);
     request->send(response);

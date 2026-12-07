@@ -404,12 +404,16 @@ uint8_t* WS2812FX::getActiveSegments(void) {
   return _active_segments;
 }
 
+// names given to the custom modes at run time (setCustomMode); nullptr = use the table default
+static const __FlashStringHelper* _custom_names[MAX_CUSTOM_MODES] = { nullptr };
+
 const __FlashStringHelper* WS2812FX::getModeName(uint8_t m) {
-  if(m < MODE_COUNT) {
-    return MODE_NAME(m);
-  } else {
-    return F("");
+  if(m >= MODE_COUNT) return F("");
+  if(m >= FX_MODE_CUSTOM_0) {
+    const uint8_t idx = m - FX_MODE_CUSTOM_0;
+    if(idx < MAX_CUSTOM_MODES && _custom_names[idx] != nullptr) return _custom_names[idx];
   }
+  return MODE_NAME(m);
 }
 
 void WS2812FX::setSegment() {
@@ -677,8 +681,8 @@ uint8_t WS2812FX::setCustomMode(const __FlashStringHelper* name, uint16_t (*p)()
 }
 
 uint8_t WS2812FX::setCustomMode(uint8_t index, const __FlashStringHelper* name, uint16_t (*p)()) {
-  if((uint8_t)(FX_MODE_CUSTOM_0 + index) < MODE_COUNT) {
-    MODE_NAME(FX_MODE_CUSTOM_0 + index) = name;
+  if((uint8_t)(FX_MODE_CUSTOM_0 + index) < MODE_COUNT && index < MAX_CUSTOM_MODES) {
+    _custom_names[index] = name;
     customModes[index] = p; // store the custom mode
 
     return (FX_MODE_CUSTOM_0 + index);

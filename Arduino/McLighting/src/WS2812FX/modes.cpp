@@ -35,6 +35,7 @@
 extern uint8_t paletteIdx;
 extern bool isCustomPaletteActive;
 extern uint32_t getCustomPaletteColor(int pIdx, int colorIdx);
+extern uint32_t getActivePaletteColor(uint8_t c, uint32_t fallback);
 
 
 uint32_t blendColors(uint32_t c1, uint32_t c2, float progress) {
@@ -59,13 +60,18 @@ uint32_t blendColors(uint32_t c1, uint32_t c2, float progress) {
 #
 ##################################################### */
 
+// With a palette active the effect uses a random palette colour; without one it behaves like the
+// stock WS2812FX effect. (It used to read the CUSTOM palette table unconditionally, which painted
+// black as soon as no custom palette existed and ignored the built-in palettes.)
 uint16_t WS2812FX::mode_twinkle(void) {
-  uint32_t randomPaletteColor = getCustomPaletteColor(paletteIdx, random(0, 3));
+  if (!isCustomPaletteActive) return twinkle(_seg->colors[0], _seg->colors[1]);
+  uint32_t randomPaletteColor = getActivePaletteColor(random(0, 3), _seg->colors[0]);
   return twinkle(randomPaletteColor, _seg->colors[0]);
 }
 
 uint16_t WS2812FX::mode_sparkle(void) {
-  uint32_t randomPaletteColor = getCustomPaletteColor(paletteIdx, random(0, 3));
+  if (!isCustomPaletteActive) return sparkle(_seg->colors[1], _seg->colors[0]);
+  uint32_t randomPaletteColor = getActivePaletteColor(random(0, 3), _seg->colors[0]);
   return sparkle(_seg->colors[0], randomPaletteColor);
 }
 

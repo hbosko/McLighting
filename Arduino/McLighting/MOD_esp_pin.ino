@@ -33,6 +33,8 @@ void esp_blink_mode(uint8_t pin, uint8_t mode) {
   esp_LED_mode[pin]     = mode;
   esp_LED_counting[pin] = 0;
   esp_LED_isPause[pin]  = false;
+  esp_LED_pauseLatched[pin] = false;
+  esp_LED_pm[pin]       = millis(); 
 
   if (mode == blink_OFF)      ESP_pin_static(pin, LOW);
   else if (mode == blink_ON)  ESP_pin_static(pin, HIGH);
@@ -49,8 +51,13 @@ void ESP_Blink_Engine(uint8_t fpin, unsigned int OnTime, unsigned int OffTime, b
   esp_LED_state[fpin] = esp_LED_state[fpin] ? LOW : HIGH;
   esp_LED_counting[fpin]++;
 
-  if (!isPause) ESP_pin_static(fpin, esp_LED_state[fpin]);
-  else          ESP_pin_static(fpin, LOW);
+  if (!isPause) {
+    esp_LED_pauseLatched[fpin] = false;
+    ESP_pin_static(fpin, esp_LED_state[fpin]);
+  } else {
+    esp_LED_pauseLatched[fpin] = true;
+    ESP_pin_static(fpin, LOW);
+  }
 }
 
 void run_ESP_Blink() {
@@ -59,7 +66,8 @@ void run_ESP_Blink() {
 
     switch (esp_LED_mode[pin]) {
       case blink_STANDBY:
-        ESP_Blink_Engine(pin, 50, TEN_SECOND, false);
+
+        ESP_Blink_Engine(pin, TEN_SECOND, 50, false);
         break;
 
       case blink_MSG:   // 3 quick flashes, then off

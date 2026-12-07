@@ -141,6 +141,13 @@ class JsonOut {
   }
 };
 
+// ---------------------------------------------------------------------------
+// Crash-safe file replace. Writing a config with LittleFS.open(path, "w")
+// truncates it first: a reset or a brown-out while the new content is being
+// written leaves a half file (wifi.json -> the board falls back to the AP
+// portal, esp.json -> defaults). The content goes to "<path>.tmp" instead and is
+// renamed over the target only once it is complete.
+// ---------------------------------------------------------------------------
 constexpr char TMP_SUFFIX[] = ".tmp";
 
 static inline bool fs_tmp_path(const char* path, char* out, size_t out_len) {
@@ -156,17 +163,31 @@ static inline bool fs_commit(const char* tmp, const char* path) {
   return false;
 }
 
-static inline void fs_recover(const char* tmp, const char* path) {
-  if (!LittleFS.exists(tmp)) return;
-  if (LittleFS.exists(path)) {
+struct CheckedPrint : Print {
+  Print&  _o;
+  size_t  tried = 0;
+  size_t  ok    = 0;
+  explicit CheckedPrint(Print& o) : _o(o) {}
+  size_t write(uint8_t c) override { tried++; const size_t w = _o.write(c); ok += w; return w; }
+  size_t write(const uint8_t* d, size_t n) override { tried += n; const size_t w = _o.write(d, n); ok += w; return w; }
+  bool good() const { return tried > 0 && ok == tried; }
+};
+
+
+template <typename Fn>
+static bool fs_write_atomic(const char* path, Fn fn) {
+  char tmp[40];
+  if (!fs_tmp_path(path, tmp, sizeof(tmp))) return false;
+  File f = LittleFS.open(tmp, "w");
+  if (!f) return false;
+  CheckedPrint out(f);
+  fn(out);
+  f.close();
+  if (!out.good() || !fs_commit(tmp, path)) {
     LittleFS.remove(tmp);
-    return;
+    return false;
   }
-  File f = LittleFS.open(tmp, "r");
-  const size_t sz = f ? f.size() : 0;
-  if (f) f.close();
-  if (sz > 1) LittleFS.rename(tmp, path);
-  else        LittleFS.remove(tmp);
+  return true;
 }
 
 static inline void ip_to_cstr(const IPAddress& ip, char* out, size_t out_len) {

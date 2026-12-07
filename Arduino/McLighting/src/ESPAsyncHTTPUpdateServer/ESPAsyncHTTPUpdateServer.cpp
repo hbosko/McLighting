@@ -1,6 +1,7 @@
 #include <Arduino.h>
 #include "StreamString.h"
 #include "ESPAsyncHTTPUpdateServer.h"
+#include <Ticker.h>
 
 #ifdef ESP32
     #include <LittleFS.h>
@@ -8,14 +9,9 @@
 #elif defined(ESP8266)
     #include <flash_hal.h>
     #include <FS.h>
-    #include <LittleFS.h>
 #else
   #error "This library only supports boards with an ESP8266 or ESP32 processor."
 #endif
-
-// The sketch's reboot flag (helpers.h). This file is compiled on its own, so the
-// flag is only declared here; the definition stays in the sketch.
-extern bool esp_reboot;
 
 #ifndef ESPASYNCHTTPUPDATESERVER_SerialOutput
     #define ESPASYNCHTTPUPDATESERVER_SerialOutput Serial
@@ -183,6 +179,8 @@ static const char successResponse[] PROGMEM = R"(<meta content="15;URL=/"http-eq
 //with iframe!
 //static const char successResponse[] PROGMEM = R"(Update Success! Rebooting... <script>setTimeout(function(){ window.top.location.href = '/'; }, 15000);</script>)";
 
+Ticker restartTimer;
+
 ESPAsyncHTTPUpdateServer::ESPAsyncHTTPUpdateServer()
 {
     _server = NULL;
@@ -214,7 +212,7 @@ void ESPAsyncHTTPUpdateServer::setup(AsyncWebServer *server, const String &path,
     // handler for the /update form page - preflight options
     _server->on(path.c_str(), HTTP_OPTIONS, [&](AsyncWebServerRequest *request)
                 {
-            AsyncWebServerResponse* response = request->beginResponse(200, F("text/plain"), F("y"));
+            AsyncWebServerResponse* response = request->beginResponse(200,F("text/html"), String(F("y")));
             response->addHeader("Access-Control-Allow-Headers", "*");
             response->addHeader("Access-Control-Allow-Origin", "*");
             request->send(response); 
@@ -244,29 +242,25 @@ void ESPAsyncHTTPUpdateServer::setup(AsyncWebServer *server, const String &path,
         }
         else
         {
-            // send_P() exists on both cores in the Aircoookie fork and takes a
-            // flash string, so the success page never goes through a String.
+#ifdef ESP32
+            request->send(200, PSTR("text/html"), successResponse);
+#else
             request->send_P(200, PSTR("text/html"), successResponse);
+#endif
             Log("Rebooting...\n");
-            // Let the response leave the socket first, then reboot through the
-            // firmware's own timer so every service sees the same sequence.
-            esp_reboot = true;
+            restartTimer.once_ms(1000,[]{ ESP.restart(); });
         } },
         [&](AsyncWebServerRequest *request, String filename, size_t index, uint8_t *data, size_t len, bool final)
         {
             // handler for the file upload, gets the sketch bytes, and writes
             // them through the Update object
 
-            // The form posts ?name=filesystem for a filesystem image and nothing
-            // (or name=firmware) for a sketch. getParam() must not be dereferenced
-            // blindly: a hand-made POST without the parameter crashed the board.
-            // The parameter is only looked up on the first chunk, not per chunk.
-            if (!index) {
-                const AsyncWebParameter* nameParam = request->getParam("name");
-                _updateType = (nameParam != nullptr && nameParam->value() == "filesystem") ?
-                        UpdateType::FILE_SYSTEM :
-                        UpdateType::FIRMWARE;
-            }
+            // getParam() returns nullptr when the query parameter is missing; the
+            // unchecked dereference crashed the board on a hand-made POST.
+            const AsyncWebParameter* nameParam = request->getParam("name");   // ?name=filesystem
+            _updateType = (nameParam != nullptr && nameParam->value() == "filesystem") ?
+                    UpdateType::FILE_SYSTEM :
+                    UpdateType::FIRMWARE;
 
             if (!index)
             {
@@ -302,17 +296,13 @@ void ESPAsyncHTTPUpdateServer::setup(AsyncWebServer *server, const String &path,
                 if (_updateType == UpdateType::FILE_SYSTEM)
                 {
                     Log("updating filesystem\n");
-                    int command;
-                    size_t fsSize;
 #ifdef ESP8266
-                    command = U_FS;
-                    fsSize = (ESP.getFlashChipSize() > 0x100000)
-                                 ? (ESP.getFlashChipSize() - 0x100000)
-                                 : 0x100000;
+                    int command = U_FS;
+                    size_t fsSize = ((size_t)FS_end - (size_t)FS_start);
                     close_all_fs();
 #elif defined(ESP32)
-                    command = U_SPIFFS;
-                    fsSize = LittleFS.totalBytes();
+                    int command = U_SPIFFS;
+                    size_t fsSize = LittleFS.totalBytes();
 #endif
                     if (!Update.begin(fsSize, command))
                     { // start with max available size

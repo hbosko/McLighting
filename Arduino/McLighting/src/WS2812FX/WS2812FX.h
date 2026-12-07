@@ -491,6 +491,16 @@ class WS2812FX : public Adafruit_NeoPixel {
       setSegment(0, 0, num_leds - 1, DEFAULT_MODE, DEFAULT_COLOR, DEFAULT_SPEED, NO_OPTIONS);
     };
 
+    // The three segment arrays were never freed: every "delete strip" (LED count / pin change) leaked them.
+    ~WS2812FX() {
+      delete[] _segments;
+      delete[] _active_segments;
+      delete[] _segment_runtimes;
+      _segments = nullptr;
+      _active_segments = nullptr;
+      _segment_runtimes = nullptr;
+    }
+
     void
 //    timer(void),
       init(void),

@@ -35,7 +35,6 @@ uint8_t conn_state[CONN_COUNT] = { 0 };
 uint8_t svc_state[SVC_COUNT]   = { 0 };
 uint8_t mod_state[MOD_COUNT]   = { 0 };
 
-// Keep the old names working without extra storage.
 #define WIFI_connected   (conn_state[CONN_WIFI])
 #define MQTT_connected   (conn_state[CONN_MQTT])
 #define MDNS_connected   (conn_state[CONN_MDNS])
@@ -63,12 +62,7 @@ enum SensorBit : uint8_t {
   SENS_INA226_B,
   SENS_INA226_C
 };
-
-#if defined(ESP8266)
-  uint8_t sensor_modules = 0;
-#else
-  uint16_t sensor_modules = 0;
-#endif
+uint16_t sensor_modules = 0;
 
 static inline bool sensor_present(SensorBit b)      { return (sensor_modules & (1u << b)) != 0; }
 static inline void sensor_set(SensorBit b, bool on) { if (on) sensor_modules |= (1u << b); else sensor_modules &= ~(1u << b); }

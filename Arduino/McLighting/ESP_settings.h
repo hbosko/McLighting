@@ -1,28 +1,23 @@
 #pragma once
 
-constexpr char FIRMWARE_VERSION[]   = "3.0.8";
+constexpr char FIRMWARE_VERSION[]   = "3.1.0";
 constexpr char sketch_file[]        = "McLighting.ino";
 
-constexpr char hardCode_SSID[]      = "ssid";
-constexpr char hardCode_PASS[]      = "pwd";
+constexpr char hardCode_SSID[]      = "SSiD";
+constexpr char hardCode_PASS[]      = "Pass";
 constexpr char softAP_PASS[]        = "12345678";
 constexpr char login_username[]     = "admin";
 constexpr char login_password[]     = "admin";
 
 constexpr char     mqtt_server[]    = "10.10.10.10";
 constexpr uint16_t mqtt_port        = 1883;
-constexpr char     mqtt_user[]      = "password";
-constexpr char     mqtt_password[]  = "user";
+constexpr char     mqtt_user[]      = "user";
+constexpr char     mqtt_password[]  = "free";
 constexpr char     mqtt_prefix[]    = "LEd";
 
-//constexpr char default_type[]       = "SMART_LED";
-//constexpr char default_subtype[]    = "smart_led";
-#define default_type     "SMART_LED"
-#define default_subtype  "smart_led"
-
+int8_t Dallass_pin = -1;
 int8_t SDA_pin     = -1;
 int8_t SCL_pin     = -1;
-int8_t Dallass_pin = -1;
 
 constexpr uint8_t  www_port         = 80;
 constexpr char     ws_path[]        = "/ws";
@@ -33,9 +28,9 @@ char chipID_buffer[20]  = {0};
 
 constexpr uint8_t WIFI_SCAN_MAX = 20;
 
-constexpr char MDNS_SERVICE_NAME[] = "smart_led"; // dont use '_XXXX' !
+constexpr char MDNS_SERVICE_NAME[] = "smart_led";
 constexpr char MDNS_PROTOCOL[]     = "tcp";
-constexpr uint16_t MDNS_PORT       = 80;
+constexpr uint16_t MDNS_PORT       = www_port;
 
 inline void init_ChipID() {
 #if defined(ESP8266)
@@ -94,17 +89,16 @@ constexpr char serverURL_get_UDP[]       = "/udp/get";
 constexpr char serverURL_set_UDP[]       = "/udp/set";
 constexpr char serverURL_UDP_list[]      = "/udp/list";
 constexpr char serverURL_UDP_discover[]  = "/udp/discover";
-constexpr char serverURL_UDP_devices[]   = "/udp/devices";
 
-// Pixel path
-constexpr char serverURL_getModes[]      = "/px/modes";
-constexpr char serverURL_list_status[]   = "/px/status";
-constexpr char serverURL_strip_state[]   = "/px/conf";
-
+// Pixel strip / palettes
+constexpr char serverURL_getModes[]             = "/px/modes";
+constexpr char serverURL_strip_state[]          = "/px/conf";
 constexpr char serverURL_get_builtin_palettes[] = "/pal/b";
-constexpr char serverURL_get_custom_palettes[]  = "/pal/c";
 constexpr char serverURL_save_palettes[]        = "/pal/save";
 constexpr char serverURL_edit_palettes[]        = "/pal/edit";
+constexpr char strip_state_path[]               = "/stripstate.json";
+constexpr char strip_config_path[]              = "/stripconfig.json";
+constexpr char palette_custom_path[]            = "/palette.json";
 
 #define notify_evt        mqtt_event
 constexpr char notify_none[]         = "B";

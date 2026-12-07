@@ -107,12 +107,8 @@ void initAP_path() {
       const int ql = getRSSIasQuality((int8_t)WiFi.RSSI(idx));
 
       char ssid_p[33];
-      {
-        const String ssid_tmp = WiFi.SSID(idx);
-        copy_cstr(ssid_p, sizeof(ssid_p), ssid_tmp.c_str());
-      }
+      copy_cstr(ssid_p, sizeof(ssid_p), WiFi.SSID(idx).c_str());
       if (ssid_p[0] == '\0') continue;
-      if (!safe_text(ssid_p)) continue;
 
       // duplicate SSID 
       bool dup = false;
@@ -231,13 +227,7 @@ void init_CUSTOM_WIFI() {
     WiFi.setHostname(device_name);
   #endif
 
-
   connectToWifi();
-
-  #ifdef ENABLE_MDNS
-    init_MDNS(device_name);
-  #endif
-
 }
 
 void loop_CUSTOM_WIFI() {
@@ -297,9 +287,9 @@ void loop_CUSTOM_WIFI() {
       }
     }
 
-
   }
 }
+
 
 void handle_wm_cmd(AsyncWebServerRequest* request) {
 
@@ -341,6 +331,7 @@ void handle_wm_cmd(AsyncWebServerRequest* request) {
   response->addHeader(F("Access-Control-Allow-Origin"), "*");
   request->send(response);
 }
+
 
 void handle_wifisave(AsyncWebServerRequest* request) {
 
@@ -437,18 +428,6 @@ void handle_wifisave(AsyncWebServerRequest* request) {
   request->send(response);
 
   esp_reboot = true;
-}
-
-static bool safe_text(const char* s) {
-  if (s == nullptr) return false;
-  for (size_t i = 0; s[i] != '\0'; i++) {
-    const uint8_t c = (uint8_t)s[i];
-    if (c >= 0x20 && c < 0x7F) continue;
-    if (c >= 0xC2 && c <= 0xF4) continue;
-    if (c >= 0x80 && c <= 0xBF) continue;
-    return false;
-  }
-  return true;
 }
 
 static void print_escaped(AsyncResponseStream* r, const char* s) {

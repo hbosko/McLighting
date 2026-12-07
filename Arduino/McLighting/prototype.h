@@ -62,7 +62,7 @@ void   connectToMqtt();
 void   MQTT_LOOP();
 void   publish_Mqtt(const char* topic, const char* msg, size_t len = 0);
 void   subscribeMqtt(const char* topic);
-void   mqtt_publish_ESP_info(const char* topic);
+void   mqtt_publish_info(const char* topic);
 bool   mqtt_buildTopic(char* out, size_t out_len, const char* topic);
 void   onMqttConnect(bool sessionPresent);
 void   onMqttDisconnect(AsyncMqttClientDisconnectReason reason);
@@ -104,12 +104,42 @@ void CheckPayload(const char* payload, size_t len);
 
 // ------------------------------------------------------------- Notify / clients
 void publish_WS(const char* msg);
-void mqtt_publish_STRIP_state(bool force);
-void ws_publish_info();
+void ws_info_loop();
 void client_state();
 
+// ------------------------------------------------------------- strip / palettes
+uint16_t convertSpeed(uint8_t mcl_speed);
+void     strip_save_state_later();
+void     strip_save_config_later();
+bool     write_strip_state_FS();
+bool     read_strip_state_FS();
+void     init_strip_state_path();
+void     listModesJSON(Print& output);
+void     strip_persist_loop();
+bool     strip_valid_rgb_order(uint8_t v);
+bool     strip_valid_pin(int pin);
+bool     strip_parse_rgb_order(const char* s, uint8_t& out);
+bool     write_strip_config_FS();
+bool     read_strip_config_FS();
+void     init_strip_config_path();
+void     init_Strip();
+void     strip_apply_all();
+void     strip_service_loop();
+bool     strip_paint_begin();
+void     strip_paint_end();
+void     handle_strip_state(AsyncWebServerRequest* request);
+bool     save_palette_custom_json();
+void     load_palette_custom_json();
+void     init_palette_custom_json();
+void     handler_save_palettes();
+void     palettes_builtin_json(Print& output);
+void     server_builtin_palettes();
+uint16_t myCustomEffect();
+uint16_t myCustomEffect2();
+
 // ------------------------------------------------------------- JSON / info
-uint8_t heapFragmentation();
+uint8_t  heapFragmentation();
+uint32_t heap_max_block();          // largest single allocatable block
 void    ESPinfo(Print& output);
 size_t  ESPinfo_json(char* out, size_t out_len);   // no String, no heap
 
@@ -167,30 +197,4 @@ void wifiConnectingLedStatus();
 void esp_blink_mode(uint8_t pin, uint8_t mode);
 void run_ESP_Blink();
 void ESP_Blink_Engine(uint8_t fpin, unsigned int OnTime, unsigned int OffTime, bool isPause);
-#endif
-
-// ------------------------------------------------------------- strip
-bool  write_strip_state_FS();
-bool  read_strip_state_FS();
-void  init_strip_state_path();
-void  write_strip_config_FS();
-bool  read_strip_config_FS();
-void  init_strip_config_path();
-void  init_Strip();
-void  Trigger_Save_Config();
-void  Trigger_Save_State();
-void  TriggerStripSave_loop();
-void  strip_service_loop();
-bool  handle_strip_payload(const char* payload, size_t len);
-void  CheckPayload(const char* payload, size_t len);
-void  handle_strip_state(AsyncWebServerRequest* request);
-void  listModesJSON(Print& output);
-void  strip_status_json(Print& output);
-void  init_palette_custom_json();
-void  palettes_builtin_json(Print& output);
-void  palettes_custom_json(Print& output);
-void  save_palettes_request(AsyncWebServerRequest* request);
-void  collect_palettes_body(AsyncWebServerRequest* request, uint8_t* data, size_t len, size_t index, size_t total);
-#ifdef ENABLE_webSockets
-void  send_strip_state_ws(AsyncWebSocketClient* client);
 #endif

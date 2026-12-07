@@ -41,11 +41,7 @@ void heap_guard() {
     next_check = now + HEAP_GUARD_PERIOD_MS;
 
     const uint32_t free_heap = ESP.getFreeHeap();
-    #if defined(ESP8266)
-      const uint32_t max_block = ESP.getMaxFreeBlockSize();
-    #else
-      const uint32_t max_block = ESP.getMaxAllocHeap();
-    #endif
+    const uint32_t max_block = heap_max_block();
 
     if (free_heap < HEAP_GUARD_MIN_FREE || max_block < HEAP_GUARD_MIN_BLOCK) {
       if (++strikes >= HEAP_GUARD_STRIKES) {
