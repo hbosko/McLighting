@@ -257,13 +257,19 @@ SPIFFSEditor::SPIFFSEditor(const String& username, const String& password, const
 ,_startTime(0)
 {}
 
+static bool is_sensitive_fs_path(const String& p) {
+  return p.indexOf("wsec") > -1 ||
+         p.indexOf("wifi.json") > -1 ||
+         p.endsWith(".tmp");
+}
+
 bool SPIFFSEditor::canHandle(AsyncWebServerRequest *request){
   if(request->url().equalsIgnoreCase("/edit")){
     if(request->method() == HTTP_GET){
       if(request->hasParam("list"))
         return true;
       if(request->hasParam("edit")){
-        if (request->arg("edit").indexOf("wsec") > -1) return false; //make sure wsec.json is not served
+        if (is_sensitive_fs_path(request->arg("edit"))) return false;
         request->_tempFile = _fs.open(request->arg("edit"), "r");
         if(!request->_tempFile){
           return false;
@@ -276,7 +282,7 @@ bool SPIFFSEditor::canHandle(AsyncWebServerRequest *request){
 #endif
       }
       if(request->hasParam("download")){
-        if (request->arg("download").indexOf("wsec") > -1) return false; //make sure wsec.json is not served
+        if (is_sensitive_fs_path(request->arg("download"))) return false;
         request->_tempFile = _fs.open(request->arg("download"), "r");
         if(!request->_tempFile){
           return false;
@@ -325,7 +331,7 @@ void SPIFFSEditor::handleRequest(AsyncWebServerRequest *request){
         fs::File entry = dir.openFile("r");
 #endif
         String fname = entry.name();
-        if (fname.indexOf("wsec") == -1) {
+        if (!is_sensitive_fs_path(fname)) {
           if (output != "[") output += ',';
           output += "{\"type\":\"file\",\"name\":\"";
           if (fname[0] != '/') output += '/';

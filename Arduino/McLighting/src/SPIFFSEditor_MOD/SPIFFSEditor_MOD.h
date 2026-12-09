@@ -1,6 +1,6 @@
 #ifndef SPIFFSEditor_H_
 #define SPIFFSEditor_H_
-#include <ESPAsyncWebServer.h>
+#include "../ESPAsyncWebServer/ESPAsyncWebServer.h"
 #ifdef ESP8266
 #include <LittleFS.h>
 #endif

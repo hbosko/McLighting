@@ -1,4 +1,3 @@
-
 static void print_escaped(AsyncResponseStream* r, const char* s);
 
 void startSoftAccessPoint(const char* ap_ssid, const char* ap_pass, const IPAddress& ip, const IPAddress& gw) {
@@ -20,17 +19,46 @@ void startSoftAccessPoint(const char* ap_ssid, const char* ap_pass, const IPAddr
   AP_count = 0;
   DEBUG_PRINTLN(F(" -- initAP -- "));
 
-  WiFi.softAPConfig(ip, gw, subnetMask);
-  if (!WiFi.softAP(ap_ssid, ap_pass, WIFI_CHANNEL, 0, MAX_CLIENTS)) {
+
+  WiFi.softAPdisconnect(true);
+  delay(100);
+
+  if (strlen(ap_pass) < 8) {
+    DEBUG_PRINTF_P("WARNING: AP password '%s' is shorter than 8 chars - WPA2 needs 8+\n", ap_pass);
+  }
+
+  bool cfg_ok = WiFi.softAPConfig(ip, gw, subnetMask);
+  bool ap_ok  = WiFi.softAP(ap_ssid, ap_pass, WIFI_CHANNEL, 0, MAX_CLIENTS);
+  if (!ap_ok) {
+    DEBUG_PRINTLN(F("softAP failed - retrying on channel 1"));
+    delay(100);
+    ap_ok = WiFi.softAP(ap_ssid, ap_pass, 1, 0, MAX_CLIENTS);
+  }
+  if (!ap_ok) {
     DEBUG_PRINTLN(F("softAP failed - retrying with default IP"));
-    WiFi.softAP(ap_ssid, ap_pass, WIFI_CHANNEL, 0, MAX_CLIENTS);
+    delay(100);
+    ap_ok = WiFi.softAP(ap_ssid, ap_pass);
+  }
+
+  DEBUG_PRINTF_P("softAPConfig: %s, softAP: %s\n", cfg_ok ? "ok" : "FAILED", ap_ok ? "ok" : "FAILED");
+
+  const IPAddress ap_ip = WiFi.softAPIP();
+  if (ap_ip == IPAddress(0, 0, 0, 0)) {
+    DEBUG_PRINTLN(F("WARNING: AP has no IP - DHCP server not running, clients cannot connect"));
+  } else if (ap_ip != ip) {
+    char ap_ip_str[16];
+    snprintf(ap_ip_str, sizeof(ap_ip_str), "%u.%u.%u.%u",
+             (unsigned)ap_ip[0], (unsigned)ap_ip[1], (unsigned)ap_ip[2], (unsigned)ap_ip[3]);
+    DEBUG_PRINTF_P("WARNING: AP IP is %s, expected %s - portal may not answer\n",
+                   ap_ip_str, localIPURL);
   }
 
   dnsServer.stop();
   dnsServer.setErrorReplyCode(DNSReplyCode::NoError);
-  dnsServer.start(53, "*", WiFi.softAPIP());
+  dnsServer.start(53, "*", ap_ip);
 
-  DEBUG_PRINTF_P("AP '%s' up, portal http://%s\n", ap_ssid, localIPURL);
+  DEBUG_PRINTF_P("AP '%s' up, portal %s (clients: %u)\n",
+                 ap_ssid, localIPURL, (unsigned)WiFi.softAPgetStationNum());
 }
 
 static void portal_ok(AsyncWebServerRequest* request, const char* text) {
@@ -76,7 +104,7 @@ void initAP_path() {
       return;
     }
     if (n == WIFI_SCAN_FAILED) {
-      request->send(200, "text/html", F("<div>Scan failed - press SCAN again.</div>"));
+      request->send(200, "text/html", F("<div>Scan failed - press Refresh again.</div>"));
       return;
     }
     if (n <= 0) {
@@ -88,7 +116,6 @@ void initAP_path() {
     uint8_t indices[WIFI_SCAN_MAX];
     for (int i = 0; i < max_n; i++) indices[i] = (uint8_t)i;
 
-    // sort by RSSI, strongest first
     for (int i = 0; i < max_n; i++) {
       for (int j = i + 1; j < max_n; j++) {
         if (WiFi.RSSI(indices[j]) > WiFi.RSSI(indices[i])) {
@@ -110,7 +137,6 @@ void initAP_path() {
       copy_cstr(ssid_p, sizeof(ssid_p), WiFi.SSID(idx).c_str());
       if (ssid_p[0] == '\0') continue;
 
-      // duplicate SSID 
       bool dup = false;
       for (uint8_t k = 0; k < seen_n; k++) {
         if (strcmp(seen[k], ssid_p) == 0) { dup = true; break; }
@@ -132,14 +158,22 @@ void initAP_path() {
   server.on("/library/test/success.html", HTTP_ANY, [](AsyncWebServerRequest* request) {
     portal_redirect(request);
   });
-
 }
 
 void connectToWifi() {
-  WiFi.mode(WIFI_STA);
-  WiFi.setAutoReconnect(false);
-  WiFi.disconnect();
-  delay(100);
+  #if defined(ESP8266)
+    WiFi.mode(WIFI_STA);
+    WiFi.setAutoReconnect(false);
+    WiFi.disconnect();
+    delay(100);
+    if (device_name[0] != '\0') WiFi.hostname(device_name);
+  #elif defined(ESP32)
+    WiFi.mode(WIFI_STA);
+    WiFi.setAutoReconnect(false);
+    WiFi.disconnect();
+    delay(100);
+    if (device_name[0] != '\0') WiFi.setHostname(device_name);
+  #endif
 
   DEBUG_PRINTLN(F("Connecting to Wi-Fi..."));
   WiFi.begin(WMconfig.WMssid, WMconfig.WMpass);
@@ -181,12 +215,13 @@ void connectToWifi() {
   }
 #endif
 
-
 void init_CUSTOM_WIFI() {
   #if defined(ESP8266)
     WiFi.setSleepMode(WIFI_NONE_SLEEP);
   #elif defined(ESP32)
     WiFi.setSleep(false);
+    WiFi.onEvent(WiFiGotIP, ARDUINO_EVENT_WIFI_STA_GOT_IP);
+    WiFi.onEvent(WiFiStationDisconnected, ARDUINO_EVENT_WIFI_STA_DISCONNECTED);
   #endif
 
   DEBUG_PRINTLN(F(ARDUINO_BOARD));
@@ -221,10 +256,9 @@ void init_CUSTOM_WIFI() {
     WiFi.setAutoReconnect(true);
     WiFi.onStationModeGotIP(onWifiConnect);
     WiFi.onStationModeDisconnected(onWifiDisconnect);
-    WiFi.hostname(device_name);
+    if (device_name[0] != '\0') WiFi.hostname(device_name);
   #elif defined(ESP32)
-    WiFi.onEvent(WiFiGotIP, ARDUINO_EVENT_WIFI_STA_GOT_IP);
-    WiFi.setHostname(device_name);
+    if (device_name[0] != '\0') WiFi.setHostname(device_name);
   #endif
 
   connectToWifi();
@@ -271,35 +305,33 @@ void loop_CUSTOM_WIFI() {
     }
 
     if (apActive) {
-      #if defined(ESP8266)
-        if (WiFi.status() == WL_DISCONNECTED) wifi_station_disconnect();
-      #endif
-
       if (lastTryInAp == 0) lastTryInAp = millis();
 
       const bool have_creds = (WMconfig.WMssid[0] != '\0') && (strcmp(WMconfig.WMssid, hardCode_SSID) != 0);
       if (!wifi_connecting && have_creds && (millis() - lastTryInAp >= RECONNECT_INTERVAL)) {
         lastTryInAp = millis();
         DEBUG_PRINTLN(F("[AP] retrying router..."));
+        #if defined(ESP8266)
+          if (device_name[0] != '\0') WiFi.hostname(device_name);
+        #elif defined(ESP32)
+          if (device_name[0] != '\0') WiFi.setHostname(device_name);
+        #endif
         WiFi.begin(WMconfig.WMssid, WMconfig.WMpass);
         wifiMillis      = millis();
         wifi_connecting = true;
       }
     }
-
   }
 }
 
-
 void handle_wm_cmd(AsyncWebServerRequest* request) {
-
   const char* reply = "ERR: unknown command";
   bool acted = false;
 
   const int params = request->params();
   for (int i = 0; i < params; i++) {
     const AsyncWebParameter* p = request->getParam(i);
-    if (!is_value_param(p)) continue;
+    if (!is_body_param(p)) continue;
 
     if (strcmp(p->name().c_str(), "rbt") == 0) {
       if (strcmp(p->value().c_str(), "1") == 0) {
@@ -310,6 +342,12 @@ void handle_wm_cmd(AsyncWebServerRequest* request) {
       } else {
         publish_WS(notify_FAILED);
       }
+    }
+    else if (strcmp(p->name().c_str(), "cmd") == 0) {
+      // same command language as the WebSocket / MQTT payload
+      CheckPayload(p->value().c_str(), p->value().length());
+      reply = "OK";
+      acted = true;
     }
     else if (strcmp(p->name().c_str(), "wm") == 0) {
       if (strcmp(p->value().c_str(), "1") == 0) {
@@ -332,9 +370,7 @@ void handle_wm_cmd(AsyncWebServerRequest* request) {
   request->send(response);
 }
 
-
 void handle_wifisave(AsyncWebServerRequest* request) {
-
   char new_host[sizeof(device_name)];
   char new_ssid[sizeof(WMconfig.WMssid)];
   char new_pass[sizeof(WMconfig.WMpass)];
@@ -347,8 +383,7 @@ void handle_wifisave(AsyncWebServerRequest* request) {
   const int params = request->params();
   for (int i = 0; i < params; i++) {
     const AsyncWebParameter* p = request->getParam(i);
-    if (!is_value_param(p)) continue;
-    if (request->method() != HTTP_POST && !p->isPost()) continue;
+    if (!is_body_param(p)) continue;
 
     const char* name  = p->name().c_str();
     const char* value = p->value().c_str();
@@ -417,7 +452,7 @@ void handle_wifisave(AsyncWebServerRequest* request) {
   AsyncResponseStream* response = request->beginResponseStream(F("text/html"));
   response->print(F("<!DOCTYPE html><html><head><meta charset='utf-8'>"
                     "<meta name='viewport' content='width=device-width,initial-scale=1'>"
-                    "<meta http-equiv='refresh' content='4;url=/'><style>"
+                    "<meta http-equiv='refresh' content='5;url=/'><style>"
                     "body{font:16px system-ui,sans-serif;background:#1e222b;color:#eee;"
                     "display:flex;align-items:center;justify-content:center;height:100vh;margin:0}"
                     ".b{background:#2d323f;padding:24px;border-radius:10px;text-align:center}"
@@ -457,11 +492,11 @@ const char HTTP_SCRIPT[] PROGMEM =
   "<script>"
   "function c(l){var s=l.querySelector('span');document.getElementById('ssid_id').value=s.innerText||s.textContent;document.getElementById('pass_id').focus();}"
   "function togglePass(i){var x=document.getElementById(i);x.type=x.type==='password'?'text':'password';}"
-  "function sproziInOsvezi(){var d=document.getElementById('wifi-list-container');if(d)d.innerHTML='<div>⏳ Iskanje omrezij...</div>';fetch('/scan-async').then(()=>setTimeout(osveziSeznam,5000));}"
-  "function osveziSeznam(){var d=document.getElementById('wifi-list-container');fetch('/get-networks').then(r=>r.text()).then(h=>{if(d)d.innerHTML=h;});}"
+  "function scanAndRefresh(){var d=document.getElementById('wifi-list-container');if(d)d.innerHTML='<div>Scanning networks...</div>';fetch('/scan-async').then(()=>setTimeout(refreshList,5000));}"
+  "function refreshList(){var d=document.getElementById('wifi-list-container');fetch('/get-networks').then(r=>r.text()).then(h=>{if(d)d.innerHTML=h;});}"
   "</script>";
 
-const char HTTP_STYLE[] PROGMEM = 
+const char HTTP_STYLE[] PROGMEM =
   "<style>"
   "*{box-sizing:border-box;margin:0;padding:0;font-family:sans-serif;}"
   "body{background:#1e222b;color:#fff;padding:15px;display:flex;justify-content:center;align-items:center;min-height:100vh;}"
@@ -486,7 +521,7 @@ const char HTTP_STYLE[] PROGMEM =
   "</style>";
 
 void Send_AP_html(AsyncResponseStream *response) {
-  response->print(F("<!DOCTYPE html><html>\n<head>\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0, user-scalable=no\">\n<title>WiFi Manager</title>\n"));
+  response->print(F("<!DOCTYPE html><html lang=\"en\">\n<head>\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0, user-scalable=no\">\n<title>WiFi Manager</title>\n"));
 
   response->print(FPSTR(HTTP_SCRIPT));
   response->print(FPSTR(HTTP_STYLE));
@@ -494,7 +529,6 @@ void Send_AP_html(AsyncResponseStream *response) {
   response->print(F("<meta charset=\"UTF-8\">\n</head><body>\n"));
   response->print(F("<div class=\"container\">\n"));
 
-  // Info kartica
   response->print(F("<div class=\"info-card\"><h2>"));
   print_escaped(response, clean_board_name);
   response->print(F(" | RSSI: "));
@@ -510,7 +544,7 @@ void Send_AP_html(AsyncResponseStream *response) {
   response->print(hostNameParam);
   response->print(F("\" value=\""));
   print_escaped(response, device_name);
-  response->print(F("\" maxlength=\"20\" spellcheck=\"false\"></div></div>\n"));
+  response->print(F("\" maxlength=\"19\" spellcheck=\"false\"></div></div>\n"));
 
   // WiFi SSID
   response->print(F("<div class=\"form-row\"><label for=\"ssid_id\">WiFi SSID</label><div class=\"input-container\"><input id=\"ssid_id\" required type=\"text\" name=\""));
@@ -519,12 +553,12 @@ void Send_AP_html(AsyncResponseStream *response) {
   print_escaped(response, (strlen(WMconfig.WMssid) > 0) ? WMconfig.WMssid : hardCode_SSID);
   response->print(F("\" maxlength=\"32\" spellcheck=\"false\"></div></div>\n"));
 
-  // WiFi Passwd
-  response->print(F("<div class=\"form-row\"><label for=\"pass_id\">WiFi Passwd</label><div class=\"input-container\"><input id=\"pass_id\" type=\"password\" name=\""));
+  // WiFi Password
+  response->print(F("<div class=\"form-row\"><label for=\"pass_id\">WiFi Password</label><div class=\"input-container\"><input id=\"pass_id\" type=\"password\" name=\""));
   response->print(passParam);
   response->print(F("\" value=\""));
   print_escaped(response, (strlen(WMconfig.WMpass) > 0) ? WMconfig.WMpass : hardCode_PASS);
-  response->print(F("\" maxlength=\"64\"><div class=\"show-pass\"><input type=\"checkbox\" id=\"show_w_p\" onclick=\"togglePass('pass_id')\"><label for=\"show_w_p\">View</label></div></div></div>\n"));
+  response->print(F("\" maxlength=\"64\"><div class=\"show-pass\"><input type=\"checkbox\" id=\"show_w_p\" onclick=\"togglePass('pass_id')\"><label for=\"show_w_p\">Show</label></div></div></div>\n"));
 
 #ifdef ENABLE_MQTT
   response->print(F("<h3 style=\"margin-top:20px; color:#ed8936;\">MQTT</h3>\n"));
@@ -534,60 +568,50 @@ void Send_AP_html(AsyncResponseStream *response) {
   response->print(mqqtServerParam);
   response->print(F("\" value=\""));
   print_escaped(response, WMconfig.WMmqttServer);
-  response->print(F("\" maxlength=\"32\" spellcheck=\"false\"></div></div>\n"));
+  response->print(F("\" maxlength=\"64\" spellcheck=\"false\"></div></div>\n"));
 
   // MQTT Port
-  response->print(F("<div class=\"form-row\"><label class=\"mqform\" for=\"mqpo_id\">MQTT Port</label><div class=\"input-container\"><input id=\"mqpo_id\" type=\"number\" name=\""));
+  response->print(F("<div class=\"form-row\"><label class=\"mqform\" for=\"mqpo_id\">MQTT Port</label><div class=\"input-container\"><input id=\"mqpo_id\" type=\"number\" min=\"1\" max=\"65535\" name=\""));
   response->print(mqqtPortParam);
   response->print(F("\" value=\""));
   response->print(WMconfig.WMmqttPort);
-  response->print(F("\" maxlength=\"6\"></div></div>\n"));
+  response->print(F("\"></div></div>\n"));
 
   // MQTT User
   response->print(F("<div class=\"form-row\"><label class=\"mqform\" for=\"mqu_id\">MQTT User</label><div class=\"input-container\"><input id=\"mqu_id\" type=\"text\" name=\""));
   response->print(mqqtUserParam);
   response->print(F("\" value=\""));
   print_escaped(response, WMconfig.WMmqttUser);
-  response->print(F("\" maxlength=\"32\" spellcheck=\"false\"></div></div>\n"));
+  response->print(F("\" maxlength=\"33\" spellcheck=\"false\"></div></div>\n"));
 
   // MQTT Password
-  response->print(F("<div class=\"form-row\"><label class=\"mqform\" for=\"mqpw_id\">MQTT Passwd</label><div class=\"input-container\"><input id=\"mqpw_id\" type=\"password\" name=\""));
+  response->print(F("<div class=\"form-row\"><label class=\"mqform\" for=\"mqpw_id\">MQTT Password</label><div class=\"input-container\"><input id=\"mqpw_id\" type=\"password\" name=\""));
   response->print(mqqtPasswdParam);
   response->print(F("\" value=\""));
   print_escaped(response, WMconfig.WMmqttPass);
-  response->print(F("\" maxlength=\"64\"><div class=\"show-pass\"><input type=\"checkbox\" id=\"show_m_p\" onclick=\"togglePass('mqpw_id')\"><label for=\"show_m_p\">Show</label></div></div></div>\n"));
+  response->print(F("\" maxlength=\"63\"><div class=\"show-pass\"><input type=\"checkbox\" id=\"show_m_p\" onclick=\"togglePass('mqpw_id')\"><label for=\"show_m_p\">Show</label></div></div></div>\n"));
 
   // MQTT Prefix
-  response->print(F("<div class=\"form-row\"><label class=\"mqform\" for=\"mqu_pf\">MQTT prefix</label><div class=\"input-container\"><input id=\"mqu_id_pref\" type=\"text\" name=\""));
+  response->print(F("<div class=\"form-row\"><label class=\"mqform\" for=\"mqu_pf\">MQTT Prefix</label><div class=\"input-container\"><input id=\"mqu_pf\" type=\"text\" name=\""));
   response->print(mqqtPrefixParam);
   response->print(F("\" value=\""));
   print_escaped(response, WMconfig.WMmqttPrefix);
-  response->print(F("\" maxlength=\"32\" spellcheck=\"false\"></div></div>\n"));
+  response->print(F("\" maxlength=\"63\" spellcheck=\"false\"></div></div>\n"));
 #endif
 
-  // SAVE Gumb
   response->print(F("<div style=\"margin-top:20px;\"><input type=\"submit\" value=\"SAVE\" accesskey=\"s\"></div>\n"));
-
-  if (apActive == false) { 
-    response->print(F("<div class=\"msg\">⚠️ Manual restart required for MQTT changes.</div>\n")); 
-  }
-
+  response->print(F("<div class=\"msg\">Saving reboots the device to apply changes.</div>\n"));
   response->print(F("</form>\n"));
 
-//  if (apActive == true) {
-    response->print(F("<form class=\"scan-form\">\n<h3 style=\"color:#4aa3df;\">WiFi in range</h3>\n"));
-    response->print(F("<div id=\"wifi-list-container\"><div style=\"color:#a0aec0; font-size:0.9rem; text-align:center; padding:10px;\">Pritisnite REFRESH za iskanje omrezij.</div></div>\n"));
-    response->print(F("<a href=\"#\" class=\"scan-btn\" onclick=\"sproziInOsvezi(); return false;\">Refresh</a>\n"));
-    response->print(F("</form>\n"));
-//  }
+  response->print(F("<form class=\"scan-form\">\n<h3 style=\"color:#4aa3df;\">WiFi in range</h3>\n"));
+  response->print(F("<div id=\"wifi-list-container\"><div style=\"color:#a0aec0; font-size:0.9rem; text-align:center; padding:10px;\">Press Refresh to scan for networks.</div></div>\n"));
+  response->print(F("<a href=\"#\" class=\"scan-btn\" onclick=\"scanAndRefresh(); return false;\">Refresh</a>\n"));
+  response->print(F("</form>\n"));
 
-  response->print(F("</div></div>\n</body></html>\n"));
+  response->print(F("</div>\n</body></html>\n"));
 }
 
-
-
 bool write_Wifi_to_FS(const char* path) {
-
   char tmp[24];
   if (!fs_tmp_path(path, tmp, sizeof(tmp))) return false;
 
@@ -667,6 +691,6 @@ bool read_Wifi_from_FS() {
     copy_cstr(WMconfig.WMmqttPrefix, sizeof(WMconfig.WMmqttPrefix), doc[mqqtPrefixParam] | mqtt_prefix);
   #endif
 
-  DEBUG_PRINTF_P("wifi.json: SSID '%s'\n", WMconfig.WMssid);
+  DEBUG_PRINTF_P("READ wifi.json: SSID '%s'\n", WMconfig.WMssid);
   return (WMconfig.WMssid[0] != '\0');
 }

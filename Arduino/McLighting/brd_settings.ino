@@ -1,7 +1,4 @@
 
-constexpr char default_type[]    = "SMART_LED";
-constexpr char default_subtype[] = "smart_led";
-
 constexpr char custom_types[][8]     = { "Smart", "Dumb" };
 constexpr char custom_sub_types[][8] = { "yes", "No", "etc" };
 

@@ -37,9 +37,6 @@
   #include <AsyncTCP.h>
 #endif
 
-// ESPAsyncWebServer (the Aircoookie fork).
-#include "ESPAsyncWebServer.h"
-
 #include <DNSServer.h>
 #include "src/ESPAsyncHTTPUpdateServer/ESPAsyncHTTPUpdateServer.h"
 

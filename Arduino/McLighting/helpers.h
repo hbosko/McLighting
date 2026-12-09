@@ -1,5 +1,13 @@
 #pragma once
 
+#ifndef ARDUINO_BOARD
+  #if defined(ESP8266)
+    #define ARDUINO_BOARD "ESP8266_GENERIC"
+  #else
+    #define ARDUINO_BOARD "ESP32"
+  #endif
+#endif
+
 bool esp_reboot = false;
 
 constexpr size_t JSON_SCRATCH_SIZE = 1280;
@@ -16,6 +24,10 @@ static inline void copy_cstr(char* dst, size_t dst_len, const char* src) {
 
 static inline bool is_value_param(const AsyncWebParameter* p) {
   return p != nullptr && !p->isFile();
+}
+
+static inline bool is_body_param(const AsyncWebParameter* p) {
+  return p != nullptr && (p->isPost() || !p->isFile());
 }
 
 static inline void html_escape(const char* in, char* out, size_t out_len) {
@@ -269,12 +281,3 @@ void initCleanBoardName() {
   size_t n = strlen(clean_board_name);
   while (n > 0 && clean_board_name[n - 1] == ' ') clean_board_name[--n] = '\0';
 }
-
-
-#ifndef ARDUINO_BOARD
-  #if defined(ESP8266)
-    #define ARDUINO_BOARD "ESP8266_GENERIC"
-  #else
-    #define ARDUINO_BOARD "ESP32"
-  #endif
-#endif

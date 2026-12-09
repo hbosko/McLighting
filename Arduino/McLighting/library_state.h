@@ -1,5 +1,8 @@
 #pragma once
 
+//fork https://github.com/Aircoookie/ESPAsyncWebServer/
+#include "src/ESPAsyncWebServer/ESPAsyncWebServer.h"
+
 WiFiClient client;
 
 AsyncWebServer            server(www_port);
@@ -52,8 +55,8 @@ uint8_t client_loged_out_last = 0;
 // --------- board type
 uint8_t conf_type     = 0;
 uint8_t conf_sub_type = 0;
-char    custom_type[32]     = "WMANAGER";
-char    custom_sub_type[32] = "wmanager";
+char    custom_type[32]     = default_type;
+char    custom_sub_type[32] = default_subtype;
 
 uint32_t globalSessionToken = 0;
 
