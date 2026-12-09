@@ -1,3 +1,5 @@
+// default_type / default_subtype now live in ESP_settings.h
+// (library_state.h needs them before brd_settings.ino is included).
 
 constexpr char custom_types[][8]     = { "Smart", "Dumb" };
 constexpr char custom_sub_types[][8] = { "yes", "No", "etc" };

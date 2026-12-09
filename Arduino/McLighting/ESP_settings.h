@@ -3,8 +3,11 @@
 constexpr char FIRMWARE_VERSION[]   = "3.1.1";
 constexpr char sketch_file[]        = "McLighting.ino";
 
-constexpr char default_type[]       = "SMART_LED";
-constexpr char default_subtype[]    = "smart_led";
+
+///constexpr char default_type[]       = "SMART_LED";
+///constexpr char default_subtype[]    = "smart_led";
+#define default_type        "SMART_LED"
+#define default_subtype     "smart_led"
 
 constexpr char hardCode_SSID[]      = "SSiD";
 constexpr char hardCode_PASS[]      = "Pass";

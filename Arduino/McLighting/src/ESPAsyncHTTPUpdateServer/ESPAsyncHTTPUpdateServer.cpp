@@ -255,10 +255,7 @@ void ESPAsyncHTTPUpdateServer::setup(AsyncWebServer *server, const String &path,
             // handler for the file upload, gets the sketch bytes, and writes
             // them through the Update object
 
-            // getParam() returns nullptr when the query parameter is missing; the
-            // unchecked dereference crashed the board on a hand-made POST.
-            const AsyncWebParameter* nameParam = request->getParam("name");   // ?name=filesystem
-            _updateType = (nameParam != nullptr && nameParam->value() == "filesystem") ?
+            _updateType = request->getParam("name")->value() == "filesystem"?
                     UpdateType::FILE_SYSTEM :
                     UpdateType::FIRMWARE;
 

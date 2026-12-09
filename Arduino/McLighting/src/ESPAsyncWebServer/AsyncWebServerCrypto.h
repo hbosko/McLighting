@@ -6,8 +6,13 @@
   legacy one-shot hash modules mbedtls/sha1.h and mbedtls/md5.h no longer
   exist. Everything goes through the PSA Crypto API instead.
 
+  The ESP8266 core has no PSA; there the same two functions are implemented
+  with the BearSSL hash API (bearssl/bearssl_hash.h), which the ESP8266 SDK
+  already puts on the include path.
+
   Note: the PSA API is only fully available from C, so the helper functions
-  are implemented in AsyncWebServerCrypto.c.
+  are implemented in AsyncWebServerCrypto.c - which keeps the same signatures
+  on both cores, so the callers need no #if.
 */
 
 #ifndef ASYNCWEBSERVER_CRYPTO_H_

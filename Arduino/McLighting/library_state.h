@@ -1,6 +1,5 @@
 #pragma once
 
-//fork https://github.com/Aircoookie/ESPAsyncWebServer/
 #include "src/ESPAsyncWebServer/ESPAsyncWebServer.h"
 
 WiFiClient client;
