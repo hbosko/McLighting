@@ -40,10 +40,6 @@
 #include <DNSServer.h>
 #include "src/ESPAsyncHTTPUpdateServer/ESPAsyncHTTPUpdateServer.h"
 
-#ifdef ENABLE_FS_Editor
-  #include "src/SPIFFSEditor_MOD/SPIFFSEditor_MOD.h"
-#endif
-
 #ifdef ENABLE_MDNS
   #if defined(ESP8266)
     #include <ESP8266mDNS.h>

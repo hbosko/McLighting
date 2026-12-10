@@ -1,6 +1,6 @@
 #pragma once
 
-constexpr char FIRMWARE_VERSION[]   = "3.1.1";
+constexpr char FIRMWARE_VERSION[]   = "3.1.2";
 constexpr char sketch_file[]        = "McLighting.ino";
 
 
@@ -34,7 +34,7 @@ char chipID_buffer[20]  = {0};
 
 constexpr uint8_t WIFI_SCAN_MAX = 20;
 
-constexpr char MDNS_SERVICE_NAME[] = "smart_led";
+constexpr char MDNS_SERVICE_NAME[] = default_type;
 constexpr char MDNS_PROTOCOL[]     = "tcp";
 constexpr uint16_t MDNS_PORT       = www_port;
 
@@ -137,6 +137,8 @@ constexpr char j_counter[]      = "cnt";
 constexpr char j_read_pin[]     = "pin_r";
 constexpr char j_isPause[]      = "isp";
 constexpr char j_blinkEnabled[] = "ble";
+constexpr char j_ron[]          = "ron";
+constexpr char j_roff[]         = "roff";
 
 constexpr char ENABLED[]        = "E";
 constexpr char DISABLE[]        = "D";
