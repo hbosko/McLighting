@@ -30,7 +30,6 @@
   #include <ArduinoOTA.h>
 #endif
 
-
 #if defined(ESP8266)
   #include <ESPAsyncTCP.h>
 #elif defined(ESP32)

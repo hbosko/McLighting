@@ -241,10 +241,6 @@ const uint8_t edit_htm_gz[] PROGMEM = {
 
 #define SPIFFS_MAXLENGTH_FILEPATH 32
 
-/* Exclusion list feature not needed and omitted */
-
-// WEB HANDLER IMPLEMENTATION
-
 #ifdef ESP32
 SPIFFSEditor::SPIFFSEditor(const fs::FS& fs, const String& username, const String& password)
 #else

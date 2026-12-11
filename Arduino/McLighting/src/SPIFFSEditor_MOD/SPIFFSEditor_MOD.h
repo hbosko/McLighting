@@ -5,7 +5,6 @@
 #include <LittleFS.h>
 #endif
 
-//this indicates that this implementation will not serve the wsec.json file from FS
 #define SPIFFS_EDITOR_AIRCOOOKIE
 
 class SPIFFSEditor: public AsyncWebHandler {
